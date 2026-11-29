@@ -1,0 +1,35 @@
+name: Verify combined meeting stop fixes
+on:
+  push:
+    branches: [validation/20261130-meeting-stop-combined]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: c78ed1f88a4ea736509623076fc7ecbd09ed4da2
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm exec vitest run shared/meetings.test.ts server/meetings/manager.test.ts server/meetings/meetbot.test.ts
+      - name: Lint source
+        id: lint
+        run: pnpm lint
+      - name: Check unchanged base if lint fails
+        if: failure() && steps.lint.outcome == 'failure'
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/omb-lint-base" 8eb147a79282c8282f10f4a7f33fc50c7ecae7dc
+          ln -s "$GITHUB_WORKSPACE/node_modules" "$RUNNER_TEMP/omb-lint-base/node_modules"
+          cd "$RUNNER_TEMP/omb-lint-base"
+          pnpm lint
