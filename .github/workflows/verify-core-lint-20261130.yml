@@ -1,0 +1,30 @@
+name: Lint independent core source commits
+on:
+  push:
+    branches: [validation/20261130-core-lint]
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 41ef9a610818a166b0554689b59ede8a0d50fd74
+          persist-credentials: true
+      - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Lint each exact source commit
+        shell: bash
+        run: |
+          for OMB_SOURCE_SHA in 41ef9a610818a166b0554689b59ede8a0d50fd74 2850bc8c8a7b90b790fe9e7316729f258f9b9f57 0f2266092decc96e7462ea63a55fa4796d8516c5 b96c62ffc6b560bc4767246f285d9f793240d120 6fd343eb57a051645b6e3218cd946aa59895df8a 35ed377e0e00f97769059f4d2ba0b1a94570931f b40b3cdab3cc54c85b2c0a223dc44d9f0b95ae5f; do
+            git fetch --no-tags --depth=1 origin "$OMB_SOURCE_SHA"
+            git checkout --detach "$OMB_SOURCE_SHA"
+            git show -s --format='%H %s' HEAD
+            pnpm lint
+          done
