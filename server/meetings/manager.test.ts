@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 import { createBotEngine, type MeetingComputer, type MeetingEngine, type MeetingEvent } from "./engine.ts";
 import { createMeetings, LOCAL_OFFER, type MeetingDeps } from "./manager.ts";
@@ -46,6 +47,12 @@ function setup(engine: MeetingEngine, overrides: Partial<MeetingDeps> = {}) {
 const at = (seq: number) => ({ seq, at: 1_000 + seq });
 const until = async (check: () => boolean) => { for (let i = 0; i < 200 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 5)); };
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
 describe("meetings", () => {
   it("follows a meeting: questions become fenced turns, tokens are supplied, and the end asks for notes", async () => {
     const engine = scriptedEngine([
@@ -87,6 +94,41 @@ describe("meetings", () => {
     expect(meetings.keepsAwake("b2")).toBe(false);
     await until(() => first.record.phase === "ended");
     expect(first.record.endReason).toBe("crashed");
+    expect(meetings.keepsAwake("b1")).toBe(false);
+  });
+
+  it("does not acquire a computer after Leave ends a meeting waiting for a speech token", async () => {
+    const token = deferred<{ kind: "eleven"; token: string }>();
+    const requested = deferred<void>();
+    const computerFor = vi.fn(async () => ({ boxId: "bx_test" }));
+    const engine = scriptedEngine([[{ ...at(1), type: "ended", reason: "meeting_ended" }]]);
+    const { meetings } = setup(engine, {
+      computerFor,
+      speech: () => ({ kind: "eleven", grant: () => { requested.resolve(); return token.promise; } }),
+    });
+    const { record } = meetings.join({ botId: "b1", botName: "Ada", threadId: "t1", owner: "b1", link: MEET });
+    await requested.promise;
+    await meetings.leave(record.id, "b1");
+    token.resolve({ kind: "eleven", token: "sutkn_fresh" });
+    await nextTurn();
+    expect(computerFor).not.toHaveBeenCalled();
+    expect(engine.join).not.toHaveBeenCalled();
+    expect(record).toMatchObject({ phase: "ended", endReason: "left" });
+    expect(meetings.keepsAwake("b1")).toBe(false);
+  });
+
+  it("does not join after Leave ends a meeting whose computer is still starting", async () => {
+    const computer = deferred<{ boxId: string }>();
+    const requested = deferred<void>();
+    const engine = scriptedEngine([[{ ...at(1), type: "ended", reason: "meeting_ended" }]]);
+    const { meetings } = setup(engine, { computerFor: () => { requested.resolve(); return computer.promise; } });
+    const { record } = meetings.join({ botId: "b1", botName: "Ada", threadId: "t1", owner: "b1", link: MEET });
+    await requested.promise;
+    await meetings.leave(record.id, "b1");
+    computer.resolve({ boxId: "bx_test" });
+    await nextTurn();
+    expect(engine.join).not.toHaveBeenCalled();
+    expect(record).toMatchObject({ phase: "ended", endReason: "left" });
     expect(meetings.keepsAwake("b1")).toBe(false);
   });
 
