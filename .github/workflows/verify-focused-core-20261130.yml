@@ -1,0 +1,40 @@
+name: Verify focused core regressions
+on:
+  push:
+    branches: [validation/20261130-focused-core-regressions]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: tts-markdown
+            ref: 41ef9a610818a166b0554689b59ede8a0d50fd74
+            tests: server/tts/speech-text.test.ts server/routes/tts.test.ts server/host/reply-voice-notes.test.ts server/live-call-controller.test.ts
+          - name: x-reply-filtering
+            ref: 2850bc8c8a7b90b790fe9e7316729f258f9b9f57
+            tests: server/x-research.test.ts server/x-research-pagination.test.ts
+          - name: research-body-recovery
+            ref: 0f2266092decc96e7462ea63a55fa4796d8516c5
+            tests: server/research.test.ts server/x-research.test.ts server/x-research-pagination.test.ts
+          - name: jaas-room-links
+            ref: b96c62ffc6b560bc4767246f285d9f793240d120
+            tests: shared/meetings.test.ts server/meetings/manager.test.ts server/meetings/meetbot.test.ts
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vitest run ${{ matrix.tests }}
