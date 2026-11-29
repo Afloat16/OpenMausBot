@@ -108,7 +108,7 @@ describe("meeting routes", () => {
     });
     const first = setup({ ...ended, id: "m-first" }, { folder: () => folder, postNotes });
     const second = setup({ ...ended, id: "m-second" }, { folder: () => folder, postNotes });
-    second.meetings.lines.mockReturnValue([{ speaker: "Bob", text: "Move the launch to Friday.", start: 61_000, end: 62_000 }]);
+    vi.mocked(second.meetings.lines).mockReturnValue([{ speaker: "Bob", text: "Move the launch to Friday.", start: 61_000, end: 62_000 }]);
     expect((await first.call("notes", { meeting_id: "m-first", title: "Sync", summary: "First meeting." }) as { status: number }).status).toBe(200);
     expect((await second.call("notes", { meeting_id: "m-second", title: "Sync", summary: "Second meeting." }) as { status: number }).status).toBe(200);
     const paths = postNotes.mock.calls.map((call) => call[3]);
