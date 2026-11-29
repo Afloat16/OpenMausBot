@@ -4,19 +4,17 @@ import { WidgetMessage } from "../../src/components/widget/WidgetMessage";
 import { BotEditorStore, initialState, type Message } from "../../src/state/store";
 import { setAnalyticsEnabled } from "../../src/lib/analytics";
 import { loadLocale } from "../../src/lib/i18n";
-import { setAdvancedMode } from "../../src/lib/interface-mode";
-import { applySkin } from "../../src/lib/skins";
 import { liveCard, notesCard } from "../../server/meetings/cards";
 import type { MeetingRecord } from "../../server/meetings/manager";
 import { parseWidgetInput } from "../../shared/widget";
 import "../../src/styles.css";
 
 setAnalyticsEnabled(false);
-setAdvancedMode(false);
+localStorage.setItem("omb-advanced-mode", "0");
 await loadLocale("pt-br");
 document.documentElement.lang = "pt-BR";
 const params = new URLSearchParams(location.search);
-applySkin(params.get("skin") === "daylight" ? "daylight" : "midnight");
+document.documentElement.dataset.skin = params.get("skin") === "daylight" ? "daylight" : "midnight";
 const record: MeetingRecord = {
   id: "meeting-fixture", botId: "notes-fixture", botName: "Notes", threadId: "thread-fixture",
   owner: "notes-fixture", platform: "jitsi", url: "https://meet.jit.si/FixtureOnly",
