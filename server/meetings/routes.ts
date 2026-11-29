@@ -121,7 +121,7 @@ export function createMeetingRoutes(deps: MeetingRouteDeps) {
         if (!folder) return { status: 409, error: "This conversation has no working folder for the transcript." };
         const day = new Date(record.joinedAt ?? record.createdAt).toLocaleDateString("en-CA");
         const name = `${day} ${input.title.replace(/[^\p{L}\p{N} _-]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, 60) || "meeting"} transcript.md`;
-        const dir = join(folder, "meetings");
+        const dir = join(folder, "meetings", record.id);
         mkdirSync(dir, { recursive: true });
         const path = join(dir, name);
         const lines = meetings.lines(record.id);
