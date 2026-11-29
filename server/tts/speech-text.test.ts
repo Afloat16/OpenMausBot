@@ -19,6 +19,31 @@ describe("speakable", () => {
     expect(out).not.toContain("npm test");
   });
 
+  it.each([
+    ["```js\nconst fence = \"```\";\nconsole.log(1);\n```", "JavaScript"],
+    ["````js\n```\nconsole.log(1);\n```\n````", "JavaScript"],
+    ["~~~~sh\n~~~\necho hidden\n~~~~", "shell"],
+    ["```ts\nconst value = 1;\n`````", "TypeScript"],
+    ["> ```py\n> print('hidden')\n> ```", "Python"],
+    ["- ```json\n  {\"hidden\": true}\n  ```", "JSON"],
+  ])("summarizes a complete Markdown block in %j without swallowing the following words", (block, language) => {
+    expect(speakable(`**Before.**\n\n${block}\n\n_After._`)).toBe(
+      `Before. (a ${language} code block). After.`,
+    );
+  });
+
+  it("keeps shorter fences inside an unfinished longer code block", () => {
+    expect(speakable("Before.\n\n````js\n```\nconsole.log(1);")).toBe(
+      "Before. (a JavaScript code block)",
+    );
+  });
+
+  it("summarizes indented Markdown code without reading its body", () => {
+    expect(speakable("Before.\n\n    console.log('hidden');\n\nAfter.")).toBe(
+      "Before. (a code block). After.",
+    );
+  });
+
   it("keeps a link's words and drops its URL", () => {
     expect(speakable("See [the README](https://example.com/a/b?c=d) for more")).toBe(
       "See the README for more",

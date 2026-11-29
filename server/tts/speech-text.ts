@@ -2,27 +2,31 @@ import { fromMarkdown } from "mdast-util-from-markdown";
 
 type MarkdownNode = {
   type: string;
+  lang?: string | null;
   children?: MarkdownNode[];
   position?: { start: { offset?: number }; end: { offset?: number } };
 };
 
-function stripEmphasis(text: string): string {
+function prepareMarkdown(text: string, { codeBlocks = false } = {}): string {
   const pending: MarkdownNode[] = [fromMarkdown(text)];
-  const markers: Array<[number, number]> = [];
+  const replacements: Array<[number, number, string]> = [];
   while (pending.length) {
     const node = pending.pop()!;
     if (node.children) pending.push(...node.children);
-    if (node.type !== "emphasis" && node.type !== "strong") continue;
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
     if (start === undefined || end === undefined) continue;
-    const width = node.type === "strong" ? 2 : 1;
-    markers.push([start, start + width], [end - width, end]);
+    if (codeBlocks && node.type === "code") {
+      replacements.push([start, end, describeCodeBlock(node.lang ?? "")]);
+    } else if (node.type === "emphasis" || node.type === "strong") {
+      const width = node.type === "strong" ? 2 : 1;
+      replacements.push([start, start + width, ""], [end - width, end, ""]);
+    }
   }
   const parts: string[] = [];
   let cursor = 0;
-  for (const [start, end] of markers.sort((a, b) => a[0] - b[0])) {
-    parts.push(text.slice(cursor, start));
+  for (const [start, end, replacement] of replacements.sort((a, b) => a[0] - b[0])) {
+    parts.push(text.slice(cursor, start), replacement);
     cursor = end;
   }
   return parts.join("") + text.slice(cursor);
@@ -61,16 +65,11 @@ const ENDS_SENTENCE = /[.!?:;]\s*$/;
 
 export function speakable(input: string): string {
   if (!input) return "";
-  let text = input;
-
-  // Fenced code first: nothing inside it may meet the rules below.
-  text = text.replace(/```([^\n]*)\n[\s\S]*?(?:```|$)/g, (_m, fence: string) => describeCodeBlock(fence));
-  text = text.replace(/~~~([^\n]*)\n[\s\S]*?(?:~~~|$)/g, (_m, fence: string) => describeCodeBlock(fence));
-  text = stripEmphasis(text);
+  let text = prepareMarkdown(input, { codeBlocks: true });
 
   // Images before links: the syntax differs by one character.
   text = text.replace(/!\[([^\]]*)\]\([^)]*\)/g, (_m, alt: string) => {
-    const description = stripEmphasis(alt);
+    const description = prepareMarkdown(alt);
     return description ? `. (image: ${description}) ` : ". (an image) ";
   });
   text = text.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");

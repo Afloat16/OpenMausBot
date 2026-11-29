@@ -57,6 +57,15 @@ describe("voice routes", () => {
     ]);
   });
 
+  it("prepares the words after code containing fence characters without reading the code", async () => {
+    const text = "Before.\n\n```js\nconst fence = \"```\";\nconsole.log(1);\n```\n\nAfter.";
+    const { answers } = await call("POST", "/api/tts/prepare", { text });
+    expect(answers[0]![0]).toBe(200);
+    expect((answers[0]![1] as { utterances: string[] }).utterances.join(" ")).toBe(
+      "Before. (a JavaScript code block). After.",
+    );
+  });
+
   it("prepares image descriptions without speaking emphasis markers or changing identifiers", async () => {
     const { answers } = await call("POST", "/api/tts/prepare", { text: "See ![*diagram*](x.png) and ![API_KEY](key.png)." });
     expect(answers[0]![0]).toBe(200);
