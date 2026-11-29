@@ -1,0 +1,52 @@
+name: Verify distinct meeting transcripts
+on:
+  push:
+    branches: [validation/20261130-meeting-transcripts]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: b70429a656f64844ba4254331a9772c9336b67f3
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Reproduce the transcript collision on the unchanged base
+        run: |
+          git show 8eb147a79282c8282f10f4a7f33fc50c7ecae7dc:server/meetings/routes.ts > server/meetings/routes.ts
+          set +e
+          pnpm exec vitest run server/meetings/routes.test.ts --reporter=json --outputFile="$RUNNER_TEMP/meeting-transcript-before.json"
+          baseline_status=$?
+          set -e
+          git restore --source=b70429a656f64844ba4254331a9772c9336b67f3 -- server/meetings/routes.ts
+          node --input-type=module - "$RUNNER_TEMP/meeting-transcript-before.json" <<'NODE'
+          import { readFileSync } from "node:fs";
+          const report = JSON.parse(readFileSync(process.argv[2], "utf8"));
+          const failed = report.testResults.flatMap(file => file.assertionResults).filter(test => test.status === "failed");
+          console.log(JSON.stringify({ before: { passed: report.numPassedTests, failed: report.numFailedTests }, failures: failed.map(test => ({ name: test.fullName, messages: test.failureMessages })) }, null, 2));
+          if (report.numFailedTests !== 1 || failed.length !== 1 || !failed[0].fullName.endsWith("keeps same-title meeting transcripts separate and preserves earlier exports and attachments")) process.exit(1);
+          NODE
+          test "$baseline_status" -eq 1
+          git diff --exit-code
+      - run: pnpm typecheck
+      - run: pnpm exec vitest run server/meetings/routes.test.ts server/meetings/manager.test.ts server/meetings/cards.test.ts server/bot-attachment.test.ts
+      - name: Lint source
+        id: lint
+        run: pnpm lint
+      - name: Check unchanged base if lint fails
+        if: failure() && steps.lint.outcome == 'failure'
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/omb-lint-base" 8eb147a79282c8282f10f4a7f33fc50c7ecae7dc
+          ln -s "$GITHUB_WORKSPACE/node_modules" "$RUNNER_TEMP/omb-lint-base/node_modules"
+          cd "$RUNNER_TEMP/omb-lint-base"
+          pnpm lint
