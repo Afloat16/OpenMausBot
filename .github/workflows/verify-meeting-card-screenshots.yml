@@ -1,0 +1,44 @@
+name: Meeting card localization screenshots
+on:
+  push:
+    branches: [validation/20261130-meeting-card-screenshots]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  screenshots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      OMB_CDP_CHROME: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 133277bb8b75aa105584608293f8ed6fd9332a6a
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Verify exact source and photograph unchanged-base behavior
+        run: |
+          test -x "$OMB_CDP_CHROME"
+          git diff --exit-code 44a29e90bdb270b35769fd1ddbc15a6f50040931 -- src shared server
+          git show 8eb147a79282c8282f10f4a7f33fc50c7ecae7dc:src/lib/widget-text.ts > src/lib/widget-text.ts
+          node --experimental-strip-types scripts/verify-meeting-card-validation.ts before meeting-card-shots
+      - name: Photograph exact final source
+        run: |
+          git restore --source=44a29e90bdb270b35769fd1ddbc15a6f50040931 -- src/lib/widget-text.ts
+          git diff --exit-code 44a29e90bdb270b35769fd1ddbc15a6f50040931 -- src shared server
+          node --experimental-strip-types scripts/verify-meeting-card-validation.ts after meeting-card-shots
+      - name: Save before and after screenshots
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: meeting-card-localization-pt-br
+          path: meeting-card-shots/
+          if-no-files-found: error
+          retention-days: 14
