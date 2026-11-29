@@ -565,9 +565,12 @@ export async function runSession(parts: SessionParts): Promise<EndReason> {
   const sent = new Set<string>([config.consent]);
   const flat = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
   const selfNames = [config.name, teamsSafeName(config.name)].map(flat);
-  const mine = (from: string) => !from || /^you$/i.test(from.trim()) || selfNames.some((name) => flat(from).includes(name));
+  const mine = (from: string) => {
+    const name = flat(from).replace(/\s+\(unverified\)$/, "");
+    return name === "you" || selfNames.includes(name);
+  };
   /** A platform may show our own line under another sender label, trimmed or with its time: never read it as a question. */
-  const ours = (text: string) => [...sent].some((line) => flat(text) === flat(line) || flat(text).includes(flat(line).slice(0, 60)));
+  const ours = (text: string, exact = false) => [...sent].some((line) => flat(text) === flat(line) || (!exact && flat(text).includes(flat(line).slice(0, 60))));
   const seen = new Set<string>();
   let primed = false;
   let lastOthers: number | null = -1;
@@ -597,9 +600,9 @@ export async function runSession(parts: SessionParts): Promise<EndReason> {
       for (const line of lines) {
         if (!line.text || seen.has(line.key)) continue;
         seen.add(line.key);
-        if (!primed || mine(line.from) || ours(line.text)) continue;
-        emit("chat", { from: line.from, text: line.text });
         const asked = noteQuestion(line.text);
+        if (!primed || mine(line.from) || (!asked?.stop && ours(line.text)) || (!line.from.trim() && ours(line.text, true))) continue;
+        emit("chat", { from: line.from, text: line.text });
         if (asked?.stop) {
           const bye = "OK, leaving now. Nothing after this point is kept.";
           sent.add(bye);

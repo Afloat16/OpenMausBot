@@ -45,6 +45,14 @@ function parts(page: CallPage, overrides: Partial<SessionParts> = {}) {
   return { session, events, order, commands, tick: (ms: number) => { clock += ms; } };
 }
 
+function chatAfterMessage(page: CallPage, sent: string[], message: string, from: string, text: string) {
+  const op = page.op as unknown as ReturnType<typeof vi.fn>;
+  const base = op.getMockImplementation() as (a: { op: string }) => Promise<unknown>;
+  op.mockImplementation(async (a: { op: string }) => a.op === "chat"
+    ? sent.includes(message) ? [{ key: "response", from, text }] : []
+    : base(a));
+}
+
 describe("the meeting bot's session", () => {
   it("posts the consent line before it captures anything", async () => {
     const { page, sent } = fakePage({ probes: [{}, {}, { inMeeting: false }, { inMeeting: false }] });
@@ -75,6 +83,39 @@ describe("the meeting bot's session", () => {
     expect(await runSession(run.session)).toBe("stop_requested");
     expect(run.events.filter((e) => e.type === "question").map((e) => e.data)).toEqual([{ from: "Bob", text: "what did we decide?" }]);
     expect(sent.at(-1)).toMatch(/leaving now/i);
+  });
+
+  const decision = "We agreed to ship on Friday, and Bob will review the release checklist.";
+  it.each([
+    { name: "missing sender label", from: "", message: decision, text: "@notes stop" },
+    { name: "participant whose name contains the bot name", from: "Ada (notes) Fan", message: decision, text: "@notes stop" },
+    { name: "participant quoting the bot", from: "Bob", message: decision, text: `${decision} @notes stop` },
+    { name: "unlabelled participant quoting the bot", from: "", message: decision, text: `${decision} @notes stop` },
+    { name: "participant repeating a command the bot posted", from: "Bob", message: "@notes stop", text: "@notes stop" },
+  ])("honors a stop request from a $name", async ({ from, message, text }) => {
+    const { page, sent } = fakePage();
+    chatAfterMessage(page, sent, message, from, text);
+    const run = parts(page);
+    run.commands.push({ kind: "chat", id: "announcement", text: message });
+    expect(await runSession(run.session)).toBe("stop_requested");
+    expect(run.events.filter((event) => event.type === "chat").map((event) => event.data)).toEqual([{ from, text }]);
+    expect(run.order.at(-1)).toBe("capture-stopped");
+  });
+
+  it.each([
+    { from: "", text: "@notes stop" },
+    { from: "", text: "@notes summarize the decisions" },
+    { from: "You", text: "@notes stop" },
+    { from: "Ada (notes)", text: "@notes stop" },
+    { from: "Ada notes (Unverified)", text: "@notes stop" },
+  ])("does not react to its own $text message labelled '$from'", async ({ from, text }) => {
+    const { page, sent } = fakePage({ probes: [{}, {}, {}, { inMeeting: false }, { inMeeting: false }] });
+    chatAfterMessage(page, sent, text, from, text);
+    const run = parts(page);
+    run.commands.push({ kind: "chat", id: "own-message", text });
+    expect(await runSession(run.session)).toBe("meeting_ended");
+    expect(run.events.filter((event) => event.type === "question" || event.type === "chat")).toEqual([]);
+    expect(sent).toEqual([config.consent, text]);
   });
 
   it("never leaves as alone when the page shows no participant count", async () => {
