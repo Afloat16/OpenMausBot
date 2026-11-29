@@ -44,6 +44,16 @@ describe("reading Composio's answers", () => {
     expect(event).toMatchObject({ id: "teams-1", joinUrl: teams });
   });
 
+  it("keeps a calendar Join link out of the invite's sentence punctuation", () => {
+    const links = ["https://meet.jit.si/TeamSync", "https://meet.google.com/abc-defg-hij"];
+    const events = eventsFromData({ items: links.map((link, index) => ({
+      id: `meeting-${index}`, summary: "Team sync", status: "confirmed",
+      start: { dateTime: "2026-11-09T10:00:00Z" }, end: { dateTime: "2026-11-09T10:30:00Z" },
+      description: `Join ${link}!`,
+    })) }, { id: "primary", owned: true });
+    expect(events.map((event) => event.joinUrl)).toEqual(links);
+  });
+
   it("reads whether Gmail and Outlook mail is still unread, and says nothing when the answer did not", () => {
     expect(messageFromData({ messageId: "m-1", threadId: "t-1", labelIds: ["INBOX"] }).unread).toBe(false);
     expect(threadFromData({ messages: [{ messageId: "m-1", labelIds: ["UNREAD"] }, { messageId: "m-2", labelIds: [] }, { messageId: "m-3" }] }).map((message) => message.unread))

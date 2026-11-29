@@ -59,8 +59,14 @@ export function parseMeetingLink(raw: string): MeetingLink {
 
 /** The first Meet, Teams or Jitsi link in free text, such as a calendar event's description. */
 export function findMeetingLink(text: string | undefined): string | null {
-  for (const match of (text ?? "").matchAll(/https:\/\/[^\s<>"')\]]+/g)) {
-    const link = match[0].replace(/[.,;]+$/, "");
+  const value = text ?? "";
+  const pairs: Record<string, string> = { "<": ">", '"': '"', "'": "'", "(": ")", "[": "]", "`": "`" };
+  for (const match of value.matchAll(/https:\/\/[^\s<>"')\]`]+/g)) {
+    const closing = pairs[value[match.index - 1] ?? ""];
+    const delimited = closing && value[match.index + match[0].length] === closing;
+    // A query or fragment may end in punctuation that is part of a token, not the surrounding sentence.
+    const literal = delimited || match[0] === value.trim() || /[?#].+/.test(match[0]);
+    const link = literal ? match[0] : match[0].replace(/[.,;!?]+$/, "");
     if (parseMeetingLink(link).ok) return link;
   }
   return null;
