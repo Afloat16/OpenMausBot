@@ -1,10 +1,11 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { readAttachment } from "../attachments.ts";
+import { ATTACHMENTS_DIR, FILE_MAX_BYTES } from "../attachments.ts";
 import { saveBotAttachment, type SavedBotAttachment } from "../bot-attachment.ts";
+import { openMessageFile } from "../message-file.ts";
 import type { OutboundHoldBot } from "../outbound-hold.ts";
 import { PASS } from "../routes/table.ts";
 import type { MeetingRecord, Meetings } from "./manager.ts";
@@ -96,6 +97,10 @@ describe("meeting routes", () => {
     mkdirSync(join(folder, "meetings"));
     writeFileSync(legacyPath, "Previously exported meeting transcript.");
     const legacy = await saveBotAttachment({ path: legacyPath, name, roots: [folder] });
+    const readStored = async (attachment: SavedBotAttachment) => {
+      const file = await openMessageFile(attachment.attachment.path, [ATTACHMENTS_DIR], FILE_MAX_BYTES);
+      try { return await file.handle.readFile("utf8"); } finally { await file.handle.close(); }
+    };
     const saved: SavedBotAttachment[] = [];
     const postNotes = vi.fn<MeetingRouteDeps["postNotes"]>(async (_thread, _bot, _card, path, filename) => {
       saved.push(await saveBotAttachment({ path, name: filename, roots: [folder] }));
@@ -111,9 +116,9 @@ describe("meeting routes", () => {
     expect(readFileSync(paths[0], "utf8")).toContain("Launch on the 20th.");
     expect(readFileSync(paths[1], "utf8")).toContain("Move the launch to Friday.");
     expect(readFileSync(legacyPath, "utf8")).toBe("Previously exported meeting transcript.");
-    expect(readAttachment(basename(legacy.attachment.path))?.bytes.toString()).toBe("Previously exported meeting transcript.");
+    expect(await readStored(legacy)).toBe("Previously exported meeting transcript.");
     for (const [index, attachment] of saved.entries()) {
-      expect(readAttachment(basename(attachment.attachment.path))?.bytes.toString()).toBe(readFileSync(paths[index], "utf8"));
+      expect(await readStored(attachment)).toBe(readFileSync(paths[index], "utf8"));
       expect(attachment.attachment).toMatchObject({ kind: "file", name });
     }
   });

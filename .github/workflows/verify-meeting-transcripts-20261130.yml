@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: b70429a656f64844ba4254331a9772c9336b67f3
+          ref: e439214c4d6d255d45664bf8fc7c3ada71f97ffd
           fetch-depth: 2
           persist-credentials: false
       - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3
@@ -28,7 +28,7 @@ jobs:
           pnpm exec vitest run server/meetings/routes.test.ts --reporter=json --outputFile="$RUNNER_TEMP/meeting-transcript-before.json"
           baseline_status=$?
           set -e
-          git restore --source=b70429a656f64844ba4254331a9772c9336b67f3 -- server/meetings/routes.ts
+          git restore --source=e439214c4d6d255d45664bf8fc7c3ada71f97ffd -- server/meetings/routes.ts
           node --input-type=module - "$RUNNER_TEMP/meeting-transcript-before.json" <<'NODE'
           import { readFileSync } from "node:fs";
           const report = JSON.parse(readFileSync(process.argv[2], "utf8"));
