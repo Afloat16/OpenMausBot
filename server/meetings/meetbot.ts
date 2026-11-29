@@ -494,11 +494,15 @@ export const ADAPTERS: Record<MeetbotPlatform, Adapter> = {
   },
 };
 
-export async function sendChat(page: CallPage, adapter: Adapter, text: string): Promise<boolean> {
+async function openChat(page: CallPage, adapter: Adapter): Promise<void> {
   if (!(await page.exists(adapter.composer))) {
     if (!(await page.op({ op: "click", spec: adapter.chatToggle }))) await page.click(adapter.chatToggle);
     for (let i = 0; i < 20 && !(await page.exists(adapter.composer)); i++) await sleep(250);
   }
+}
+
+export async function sendChat(page: CallPage, adapter: Adapter, text: string): Promise<boolean> {
+  await openChat(page, adapter);
   if (!(await page.type(adapter.composer, text))) return false;
   await sleep(150);
   await page.enter();
@@ -553,6 +557,9 @@ export async function runSession(parts: SessionParts): Promise<EndReason> {
   await adapter.settle(page);
   emit("phase", { phase: "in_meeting" });
 
+  await openChat(page, adapter).catch(() => {});
+  const history: Array<{ key: string }> = await page.op({ op: "chat" }).catch(() => []);
+  const seen = new Set(history.map((line) => line.key));
   let consented = false;
   for (let attempt = 0; attempt < 4 && !consented; attempt++) {
     consented = await sendChat(page, adapter, config.consent).catch(() => false);
@@ -568,8 +575,6 @@ export async function runSession(parts: SessionParts): Promise<EndReason> {
   const mine = (from: string) => !from || /^you$/i.test(from.trim()) || selfNames.some((name) => flat(from).includes(name));
   /** A platform may show our own line under another sender label, trimmed or with its time: never read it as a question. */
   const ours = (text: string) => [...sent].some((line) => flat(text) === flat(line) || flat(text).includes(flat(line).slice(0, 60)));
-  const seen = new Set<string>();
-  let primed = false;
   let lastOthers: number | null = -1;
   let lastNames = "";
   let aloneSince: number | null = null;
@@ -597,7 +602,7 @@ export async function runSession(parts: SessionParts): Promise<EndReason> {
       for (const line of lines) {
         if (!line.text || seen.has(line.key)) continue;
         seen.add(line.key);
-        if (!primed || mine(line.from) || ours(line.text)) continue;
+        if (mine(line.from) || ours(line.text)) continue;
         emit("chat", { from: line.from, text: line.text });
         const asked = noteQuestion(line.text);
         if (asked?.stop) {
@@ -607,7 +612,6 @@ export async function runSession(parts: SessionParts): Promise<EndReason> {
           reason = "stop_requested";
         } else if (asked?.question) emit("question", { from: line.from, text: asked.question });
       }
-      primed = true;
 
       for (let command = parts.nextCommand(); command && !reason; command = parts.nextCommand()) {
         if (command.kind === "leave") reason = "left";

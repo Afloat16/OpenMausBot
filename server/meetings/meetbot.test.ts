@@ -77,6 +77,46 @@ describe("the meeting bot's session", () => {
     expect(sent.at(-1)).toMatch(/leaving now/i);
   });
 
+  it.each(["stop", "leave"])("honors @notes %s posted in response to the consent notice before the first chat poll", async (command) => {
+    const { page, sent } = fakePage();
+    const op = page.op as unknown as ReturnType<typeof vi.fn>;
+    const base = op.getMockImplementation() as (a: { op: string }) => Promise<unknown>;
+    op.mockImplementation(async (a: { op: string }) => a.op === "chat"
+      ? sent.includes(config.consent) ? [{ key: "new", from: "Alice", text: `@notes ${command}` }] : []
+      : base(a));
+    const run = parts(page);
+    expect(await runSession(run.session)).toBe("stop_requested");
+    expect(run.events.filter((e) => e.type === "chat").map((e) => e.data)).toEqual([{ from: "Alice", text: `@notes ${command}` }]);
+    expect(run.order.at(-1)).toBe("capture-stopped");
+    expect(sent.at(-1)).toMatch(/leaving now/i);
+  });
+
+  it("opens chat and remembers its history before consent, without discarding the first new question", async () => {
+    const { page, sent } = fakePage({ probes: [{}, {}, { inMeeting: false }, { inMeeting: false }] });
+    let open = false;
+    const historical = [
+      { key: "old-stop", from: "Alice", text: "@notes stop" },
+      { key: "old-question", from: "Bob", text: "@notes summarize the earlier call" },
+    ];
+    const question = { key: "new-question", from: "Alice", text: "@notes what is on the agenda?" };
+    const reads: boolean[] = [];
+    (page.exists as unknown as ReturnType<typeof vi.fn>).mockImplementation(async () => open);
+    (page.op as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (a: { op: string }) => {
+      if (a.op === "click") { open = true; return true; }
+      if (a.op === "chat") {
+        const announced = sent.includes(config.consent);
+        reads.push(announced);
+        return open ? [...historical, ...(announced ? [question] : [])] : [];
+      }
+      return a.op === "value" ? "" : true;
+    });
+    const run = parts(page);
+    expect(await runSession(run.session)).toBe("meeting_ended");
+    expect(reads).toEqual([false, true]);
+    expect(run.events.filter((e) => e.type === "question").map((e) => e.data)).toEqual([{ from: "Alice", text: "what is on the agenda?" }]);
+    expect(run.events.filter((e) => e.type === "chat").map((e) => e.data)).toEqual([{ from: "Alice", text: question.text }]);
+  });
+
   it("never leaves as alone when the page shows no participant count", async () => {
     const counted = parts(fakePage({ probes: [{}, ...Array.from({ length: 30 }, () => ({ others: null, names: [] }))] }).page);
     expect(await runSession(counted.session)).toBe("max_length");
