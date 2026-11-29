@@ -1,8 +1,11 @@
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { ATTACHMENTS_DIR, FILE_MAX_BYTES } from "../attachments.ts";
+import { saveBotAttachment, type SavedBotAttachment } from "../bot-attachment.ts";
+import { openMessageFile } from "../message-file.ts";
 import type { OutboundHoldBot } from "../outbound-hold.ts";
 import { PASS } from "../routes/table.ts";
 import type { MeetingRecord, Meetings } from "./manager.ts";
@@ -84,6 +87,54 @@ describe("meeting routes", () => {
     expect(card.children.map((node) => node.value)).toEqual(expect.arrayContaining(["We agreed.", "• Launch on the 20th.", "• Bob: Fix the bugs (by Wednesday)", "Alice, Bob"]));
     expect(name).toMatch(/Sync transcript\.md$/);
     expect(ended.meetings.notesPosted).toHaveBeenCalledWith("m-1", "b1", "notes-1");
+  });
+
+  it("keeps same-title meeting transcripts separate and preserves earlier exports and attachments", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "omb-meeting-transcripts-"));
+    const ended = record({ phase: "ended", endedAt: 180_000, endReason: "meeting_ended" });
+    const name = `${new Date(ended.joinedAt!).toLocaleDateString("en-CA")} Sync transcript.md`;
+    const legacyPath = join(folder, "meetings", name);
+    mkdirSync(join(folder, "meetings"));
+    writeFileSync(legacyPath, "Previously exported meeting transcript.");
+    const legacy = await saveBotAttachment({ path: legacyPath, name, roots: [folder] });
+    const readStored = async (attachment: SavedBotAttachment) => {
+      const file = await openMessageFile(attachment.attachment.path, [ATTACHMENTS_DIR], FILE_MAX_BYTES);
+      try { return await file.handle.readFile("utf8"); } finally { await file.handle.close(); }
+    };
+    const saved: SavedBotAttachment[] = [];
+    const postNotes = vi.fn<MeetingRouteDeps["postNotes"]>(async (_thread, _bot, _card, path, filename) => {
+      saved.push(await saveBotAttachment({ path, name: filename, roots: [folder] }));
+      return `notes-${saved.length}`;
+    });
+    const first = setup({ ...ended, id: "m-first" }, { folder: () => folder, postNotes });
+    const second = setup({ ...ended, id: "m-second" }, { folder: () => folder, postNotes });
+    vi.mocked(second.meetings.lines).mockReturnValue([{ speaker: "Bob", text: "Move the launch to Friday.", start: 61_000, end: 62_000 }]);
+    expect((await first.call("notes", { meeting_id: "m-first", title: "Sync", summary: "First meeting." }) as { status: number }).status).toBe(200);
+    expect((await second.call("notes", { meeting_id: "m-second", title: "Sync", summary: "Second meeting." }) as { status: number }).status).toBe(200);
+    const paths = postNotes.mock.calls.map((call) => call[3]);
+    expect(new Set(paths).size).toBe(2);
+    expect(readFileSync(paths[0], "utf8")).toContain("Launch on the 20th.");
+    expect(readFileSync(paths[1], "utf8")).toContain("Move the launch to Friday.");
+    expect(readFileSync(legacyPath, "utf8")).toBe("Previously exported meeting transcript.");
+    expect(await readStored(legacy)).toBe("Previously exported meeting transcript.");
+    for (const [index, attachment] of saved.entries()) {
+      expect(await readStored(attachment)).toBe(readFileSync(paths[index], "utf8"));
+      expect(attachment.attachment).toMatchObject({ kind: "file", name });
+    }
+  });
+
+  it("reuses a meeting's export path when posting its notes is retried", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "omb-meeting-retry-"));
+    const ended = setup(record({ phase: "ended" }), { folder: () => folder });
+    ended.postNotes.mockResolvedValueOnce(null as never);
+    const input = { meeting_id: "m-1", title: "Sync", summary: "We agreed." };
+    expect((await ended.call("notes", input) as { status: number }).status).toBe(409);
+    expect(ended.meetings.notesPosted).not.toHaveBeenCalled();
+    expect((await ended.call("notes", input) as { status: number }).status).toBe(200);
+    const calls = ended.postNotes.mock.calls as unknown as Array<[string, unknown, unknown, string, string]>;
+    expect(calls[1][3]).toBe(calls[0][3]);
+    expect(calls[1][4]).toBe(calls[0][4]);
+    expect(ended.meetings.notesPosted).toHaveBeenCalledTimes(1);
   });
 
   it("joins, or sets up the calendar routine, and leaves other paths alone", async () => {
