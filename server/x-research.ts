@@ -249,7 +249,8 @@ export function toPost(raw: unknown, knownHandle?: string): XPost | null {
     replies: firstCount(row.replyCount, row.replies, row.reply_count),
     quotes: firstCount(row.quoteCount, row.quotes, row.quote_count),
     views: firstCount(row.viewCount, row.views, at(row, "views", "count"), row.view_count),
-    isReply: typeof row.isReply === "boolean" ? row.isReply : undefined,
+    isReply: typeof row.isReply === "boolean" ? row.isReply
+      : idOf(row.in_reply_to_status_id_str, row.in_reply_to_status_id) ? true : undefined,
     quoted: quoted ? { url: quoted.url, author: quoted.author, text: clip(quoted.text, QUOTE_LIMIT) } : undefined,
   };
 }

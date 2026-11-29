@@ -181,6 +181,22 @@ describe("toPost", () => {
     });
   });
 
+  it.each([
+    { legacy: { ...graphqlRow.legacy, in_reply_to_status_id_str: "76" } },
+    { in_reply_to_status_id_str: "76" },
+    { in_reply_to_status_id: 76 },
+  ])("recognizes a reply's parent post id in %j", (fields) => {
+    expect(toPost({ ...graphqlRow, ...fields })?.isReply).toBe(true);
+  });
+
+  it.each([true, false])("keeps an explicit isReply value of %j ahead of legacy metadata", (isReply) => {
+    expect(toPost({ ...graphqlRow, isReply, legacy: { ...graphqlRow.legacy, in_reply_to_status_id_str: "76" } })?.isReply).toBe(isReply);
+  });
+
+  it.each([null, undefined, "", "not-a-post-id"])("leaves absent or unusable reply metadata unknown: %j", (parent) => {
+    expect(toPost({ ...graphqlRow, legacy: { ...graphqlRow.legacy, in_reply_to_status_id_str: parent } })?.isReply).toBeUndefined();
+  });
+
   it("drops a row with no usable id, including one JSON already rounded", () => {
     expect(toPost({ text: "no id" })).toBeNull();
     expect(toPost({ id: "not-a-number", text: "x" })).toBeNull();
@@ -345,6 +361,22 @@ describe("userPosts", () => {
     expect(calls[1]!.url.href).toBe(`${RELAY}/call/treg.x.user.posts`);
     expect(calls[1]!.body).toEqual({ username: "maus" });
     expect(result.posts.map((post) => [post.id, post.author])).toEqual([["4", "@maus"]]);
+  });
+
+  it.each([false, true])("honors includeReplies=%j for GraphQL posts returned by the fallback", async (includeReplies) => {
+    const reply = { ...graphqlRow, rest_id: "78", legacy: { ...graphqlRow.legacy, in_reply_to_status_id_str: "76" } };
+    const { fetcher, calls } = fakeFetch(
+      { status: 502, body: { error: "upstream" } },
+      { body: { output: { posts: [graphqlRow, reply] } } },
+    );
+    const result = await clientWith(fetcher).userPosts({ handle: "grok", limit: 20, includeReplies });
+    expect(calls.map((call) => call.url.pathname)).toEqual([
+      "/api/cloud/services/x/call/anyapi.x.user.posts",
+      "/api/cloud/services/x/call/treg.x.user.posts",
+    ]);
+    expect(result.posts.map((post) => post.id)).toEqual(includeReplies ? ["77", "78"] : ["77"]);
+    expect(result.newestId).toBe(includeReplies ? "78" : "77");
+    expect(result.more).toBe(false);
   });
 });
 
