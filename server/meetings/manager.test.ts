@@ -1,9 +1,9 @@
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { createBotEngine, type MeetingComputer, type MeetingEngine, type MeetingEvent } from "./engine.ts";
-import { createMeetings, LOCAL_OFFER, type MeetingDeps } from "./manager.ts";
+import { createMeetings, LOCAL_OFFER, type MeetingDeps, type MeetingRecord } from "./manager.ts";
 import { speechSource } from "./speech.ts";
 
 const MEET = "https://meet.google.com/abc-defg-hij";
@@ -76,6 +76,55 @@ describe("meetings", () => {
     expect(said).toEqual([JSON.stringify({ reason: "denied", joined: false })]);
     expect(followUps).toEqual([]);
     expect(record.notes).toBe("none");
+  });
+
+  it("asks for notes when participants made decisions in chat without any speech", async () => {
+    const engine = scriptedEngine([[
+      { ...at(1), type: "phase", phase: "in_meeting" },
+      { ...at(2), type: "chat", from: "Alice", text: "Bob will ship the release on Friday." },
+      { ...at(3), type: "ended", reason: "meeting_ended" },
+    ]]);
+    const { meetings, followUps, said } = setup(engine);
+    const { record } = meetings.join({ botId: "b1", botName: "Ada", threadId: "t1", owner: "b1", link: MEET });
+    await until(() => record.phase === "ended");
+    expect(record).toMatchObject({ notes: "asked", lines: 0 });
+    expect(followUps).toHaveLength(1);
+    expect(followUps[0]).toContain("(chat) Alice: Bob will ship the release on Friday.");
+    expect(said).toEqual([]);
+  });
+
+  it("includes chat saved before a restart when the meeting ends without speech", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "omb-meetings-resume-"));
+    const folder = join(dataDir, "meetings");
+    mkdirSync(folder);
+    const saved: MeetingRecord = {
+      id: "m-resumed", botId: "b1", botName: "Ada", threadId: "t1", owner: "b1", boxId: "bx_test",
+      platform: "meet", url: MEET, createdAt: 1_000, joinedAt: 1_001, phase: "in_meeting",
+      others: 1, attendees: ["Alice"], lines: 0, seq: 2, speech: "eleven", questions: 0,
+    };
+    writeFileSync(join(folder, "meetings.json"), JSON.stringify({ meetings: [saved] }));
+    writeFileSync(join(folder, `${saved.id}.jsonl`), JSON.stringify({ speaker: "Alice", text: "Review the draft on Monday.", start: 1_002, end: 1_002, chat: true }) + "\n");
+    const { meetings, followUps, said } = setup(scriptedEngine([[{ ...at(3), type: "ended", reason: "meeting_ended" }]]), { dataDir });
+    meetings.resume();
+    const record = meetings.record(saved.id)!;
+    await until(() => record.phase === "ended");
+    expect(record).toMatchObject({ notes: "asked", lines: 0 });
+    expect(followUps).toHaveLength(1);
+    expect(followUps[0]).toContain("(chat) Alice: Review the draft on Monday.");
+    expect(said).toEqual([]);
+  });
+
+  it("does not ask for notes when a joined meeting has neither speech nor chat", async () => {
+    const engine = scriptedEngine([[
+      { ...at(1), type: "phase", phase: "in_meeting" },
+      { ...at(2), type: "ended", reason: "meeting_ended" },
+    ]]);
+    const { meetings, followUps, said } = setup(engine);
+    const { record } = meetings.join({ botId: "b1", botName: "Ada", threadId: "t1", owner: "b1", link: MEET });
+    await until(() => record.phase === "ended");
+    expect(record.notes).toBe("none");
+    expect(followUps).toEqual([]);
+    expect(said).toEqual([JSON.stringify({ reason: "meeting_ended", joined: true })]);
   });
 
   it("keeps the computer awake only while a meeting runs, and joins a running meeting once", async () => {

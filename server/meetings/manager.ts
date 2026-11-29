@@ -127,7 +127,7 @@ export function createMeetings(deps: MeetingDeps) {
     record.endReason = reason;
     if (detail) record.endDetail = detail.slice(0, 500);
     for (const [key, resolve] of sends) if (key.startsWith(`${record.id}:`)) resolve({ ok: false, error: "The meeting ended." });
-    const heard = record.lines > 0;
+    const heard = record.lines > 0 || lines(record.id).some((line) => line.chat);
     record.notes = heard ? "waiting" : "none";
     save();
     deps.card.update(record);
