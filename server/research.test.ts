@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { checkTregKey, costLine, createResearchAvailability, createResearchClient, RESEARCH_MESSAGES, researchOffered, researchRequest } from "./research.ts";
 import { X_MESSAGES, XResearchError } from "./x-research.ts";
 
-type Reply = { status?: number; body: unknown; headers?: Record<string, string> } | Error;
+type Reply = { status?: number; body: unknown; headers?: Record<string, string> } | Error | Response;
 
 function fakeFetch(...responses: Reply[]) {
   const calls: Array<{ url: string; method: string; headers: Headers; body: unknown }> = [];
@@ -11,6 +11,7 @@ function fakeFetch(...responses: Reply[]) {
     const next = responses.shift();
     if (!next) throw new Error("unexpected extra request");
     if (next instanceof Error) throw next;
+    if (next instanceof Response) return next;
     return new Response(typeof next.body === "string" ? next.body : JSON.stringify(next.body), { status: next.status ?? 200, headers: { "content-type": "application/json", ...next.headers } });
   });
   return { fetcher: fetcher as unknown as typeof fetch, calls };
@@ -20,6 +21,17 @@ const OWN = { token: "treg_own_key", api: "https://treg.example.test", included:
 const PLAN = { token: "omb_xd_plan", api: "https://cloud.example.test/api/cloud/services/x", included: true };
 const PEOPLE = { id: "apollo.people.search", name: "Find people", method: "GET", platform: "people", cost: { usd: 0.002, type: "per_call" }, input: { type: "object" }, test_request: { q: "maus" } };
 const COMPANIES = { id: "dataforseo.domains.bulk", name: "Domains", method: "POST", platform: "seo", input: { queryArrayEncoding: "comma" } };
+
+function interruptedBody(): Response {
+  let sent = false;
+  return new Response(new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (sent) return controller.error(new TypeError("terminated"));
+      sent = true;
+      controller.enqueue(new TextEncoder().encode('{"people":['));
+    },
+  }));
+}
 
 async function failure(promise: Promise<unknown>): Promise<XResearchError> {
   try {
@@ -123,6 +135,43 @@ describe("research through the plan's relay", () => {
     expect((await failure(createResearchClient(PLAN, used).call({ id: "apollo.people.search" }))).message).toBe("This month's $15 of research is used up. It resets on 1 November. Add your own treg key to keep going.");
     const off = fakeFetch({ status: 404, body: { error: "not_found", message: "Not found." } });
     expect((await failure(createResearchClient(PLAN, off).search({ job: "x", limit: 5 }))).message).toBe(RESEARCH_MESSAGES.notOffered);
+  });
+});
+
+describe("research response recovery", () => {
+  it.each([OWN, PLAN])("recovers an interrupted body with the same request and key (included=$included)", async (credential) => {
+    const { fetcher, calls } = fakeFetch(
+      ...(!credential.included ? [{ body: { endpoint: PEOPLE } }] : []),
+      interruptedBody(), { body: { people: [{ name: "Maus" }] } },
+    );
+    const answer = await createResearchClient(credential, { fetcher, retryDelayMs: 0 }).call(
+      { id: PEOPLE.id, params: { q: "maus" } }, { idempotencyKey: "same-call" },
+    );
+    expect(answer).toEqual({ result: { people: [{ name: "Maus" }] } });
+    const attempts = calls.slice(credential.included ? 0 : 1);
+    expect(attempts).toHaveLength(2);
+    expect(attempts[1]).toEqual(attempts[0]);
+    expect(attempts[1]!.headers.get("idempotency-key")).toBe("same-call");
+  });
+
+  it.each([OWN, PLAN])("bounds retries and reports an unavailable service after a second interrupted body (included=$included)", async (credential) => {
+    const { fetcher, calls } = fakeFetch(
+      ...(!credential.included ? [{ body: { endpoint: PEOPLE } }] : []),
+      interruptedBody(), interruptedBody(),
+    );
+    const error = await failure(createResearchClient(credential, { fetcher, retryDelayMs: 0 }).call({ id: PEOPLE.id }));
+    expect(error.code).toBe("unavailable");
+    expect(calls).toHaveLength(credential.included ? 2 : 3);
+  });
+
+  it.each([
+    new Response("", { headers: { "content-length": String(2 * 1024 * 1024 + 1) } }),
+    new Response("x".repeat(2 * 1024 * 1024 + 1)),
+  ])("does not retry a response that exceeds the read limit", async (response) => {
+    const { fetcher, calls } = fakeFetch(response);
+    const error = await failure(createResearchClient(PLAN, { fetcher, retryDelayMs: 0 }).call({ id: PEOPLE.id }));
+    expect(error).toMatchObject({ code: "unavailable", message: "That answer was too large to read. Ask for fewer results." });
+    expect(calls).toHaveLength(1);
   });
 });
 
