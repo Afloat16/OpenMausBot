@@ -44,6 +44,26 @@ describe("reading Composio's answers", () => {
     expect(event).toMatchObject({ id: "teams-1", joinUrl: teams });
   });
 
+  it("prefers the meeting in an invite's description over a map URL in its location", () => {
+    const teams = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc%40thread.v2/0?context=x";
+    const location = "https://maps.google.com/?q=London";
+    const [event] = eventsFromData({ items: [{ id: "hybrid", start: { dateTime: "2026-11-09T10:00:00Z" },
+      location, description: `For remote attendees, join: <${teams}>` }] }, { id: "primary", owned: true });
+    expect(event).toMatchObject({ joinUrl: teams, location });
+  });
+
+  it.each([
+    { name: "explicit Meet link", fields: { hangoutLink: "https://meet.google.com/abc-defg-hij", conferenceData: { entryPoints: [{ entryPointType: "video", uri: "https://meet.jit.si/VideoRoom" }] } }, expected: "https://meet.google.com/abc-defg-hij" },
+    { name: "explicit video entry point", fields: { conferenceData: { entryPoints: [{ entryPointType: "video", uri: "https://meet.jit.si/VideoRoom" }] } }, expected: "https://meet.jit.si/VideoRoom" },
+    { name: "meeting location", fields: { location: "https://meet.jit.si/LocationRoom" }, expected: "https://meet.jit.si/LocationRoom" },
+    { name: "generic HTTPS location without a meeting description", fields: { description: "Meet at reception." }, expected: "https://maps.google.com/?q=London" },
+    { name: "insecure location without a meeting description", fields: { location: "http://maps.google.com/?q=London", description: "Meet at reception." }, expected: undefined },
+  ])("preserves the $name when resolving calendar join links", ({ fields, expected }) => {
+    const [event] = eventsFromData({ items: [{ id: "invite", start: { dateTime: "2026-11-09T10:00:00Z" },
+      location: "https://maps.google.com/?q=London", description: "Join https://meet.google.com/xyz-abcd-efg", ...fields }] }, { id: "primary", owned: true });
+    expect(event?.joinUrl).toBe(expected);
+  });
+
   it("reads whether Gmail and Outlook mail is still unread, and says nothing when the answer did not", () => {
     expect(messageFromData({ messageId: "m-1", threadId: "t-1", labelIds: ["INBOX"] }).unread).toBe(false);
     expect(threadFromData({ messages: [{ messageId: "m-1", labelIds: ["UNREAD"] }, { messageId: "m-2", labelIds: [] }, { messageId: "m-3" }] }).map((message) => message.unread))

@@ -218,8 +218,9 @@ function calendarEvent(raw: unknown, calendar: { id: string; owned: boolean }): 
   const original = record(item.originalStartTime);
   const originalStart = Date.parse(String(original?.dateTime ?? original?.date ?? ""));
   const organizer = record(item.organizer)?.email;
-  const joinUrl = [item.hangoutLink, video, location].find((value): value is string => typeof value === "string" && /^https:\/\/\S+$/i.test(value.trim()))
-    ?? findMeetingLink(typeof item.description === "string" ? item.description : undefined) ?? undefined;
+  const joinUrl = [item.hangoutLink, video, findMeetingLink(location),
+    findMeetingLink(typeof item.description === "string" ? item.description : undefined), location]
+    .find((value): value is string => typeof value === "string" && /^https:\/\/\S+$/i.test(value.trim()));
   return {
     id: item.id,
     title: flat(item.summary) || "Untitled meeting",
