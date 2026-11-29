@@ -1,0 +1,67 @@
+name: Verify core fixes on project Linux CI
+on:
+  push:
+    branches: [validation/20261130-linux-core-gates]
+permissions:
+  contents: read
+jobs:
+  vitest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 16
+      matrix:
+        source: [{"name":"tts-markdown","sha":"41ef9a610818a166b0554689b59ede8a0d50fd74"},{"name":"x-replies","sha":"2850bc8c8a7b90b790fe9e7316729f258f9b9f57"},{"name":"research-body","sha":"0f2266092decc96e7462ea63a55fa4796d8516c5"},{"name":"jaas-links","sha":"b96c62ffc6b560bc4767246f285d9f793240d120"},{"name":"chat-only-notes","sha":"6fd343eb57a051645b6e3218cd946aa59895df8a"},{"name":"first-chat-stop","sha":"35ed377e0e00f97769059f4d2ba0b1a94570931f"},{"name":"calendar-join","sha":"b40b3cdab3cc54c85b2c0a223dc44d9f0b95ae5f"},{"name":"transcript-collisions","sha":"c88f7ee84ff49921c11777a997d2a9c692785747"}]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    name: ${{ matrix.source.name }} / vitest ${{ matrix.shard }} of 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.source.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Prepare Electron test runtime
+        run: node --input-type=commonjs -e "require('electron')"
+      - name: Run native Linux shard
+        env:
+          OMB_VITEST_RETRY_LOG: ${{ runner.temp }}/vitest-retries.jsonl
+          OMB_VITEST_E2E: all
+          OMB_VITEST_SUBSET: ""
+          OMB_VITEST_WORKERS: "4"
+        run: pnpm exec vitest run --shard=${{ matrix.shard }}/8 --reporter=default --reporter=github-actions
+      - name: Report existing flaky retries
+        if: ${{ !cancelled() }}
+        env:
+          OMB_VITEST_RETRY_LOG: ${{ runner.temp }}/vitest-retries.jsonl
+        run: node scripts/testing/ci-retry-summary.mjs
+      - name: Broker and Electron unit suites
+        if: matrix.shard == 1
+        timeout-minutes: 5
+        run: pnpm broker:test && pnpm test:electron
+  packaged-server:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        source: [{"name":"tts-markdown","sha":"41ef9a610818a166b0554689b59ede8a0d50fd74"},{"name":"x-replies","sha":"2850bc8c8a7b90b790fe9e7316729f258f9b9f57"},{"name":"research-body","sha":"0f2266092decc96e7462ea63a55fa4796d8516c5"},{"name":"jaas-links","sha":"b96c62ffc6b560bc4767246f285d9f793240d120"},{"name":"chat-only-notes","sha":"6fd343eb57a051645b6e3218cd946aa59895df8a"},{"name":"first-chat-stop","sha":"35ed377e0e00f97769059f4d2ba0b1a94570931f"},{"name":"calendar-join","sha":"b40b3cdab3cc54c85b2c0a223dc44d9f0b95ae5f"},{"name":"transcript-collisions","sha":"c88f7ee84ff49921c11777a997d2a9c692785747"}]
+    name: ${{ matrix.source.name }} / packaged server
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.source.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:packaged-server
