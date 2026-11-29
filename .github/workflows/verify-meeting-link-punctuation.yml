@@ -1,0 +1,53 @@
+name: Verify meeting link punctuation
+on:
+  push:
+    branches: [validation/20261130-meeting-link-punctuation]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 3ebd4e4111d7b07f576ccb545b8c10206c3099c4
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Prove regressions fail on the unchanged base
+        run: |
+          git show 8eb147a79282c8282f10f4a7f33fc50c7ecae7dc:shared/meetings.ts > shared/meetings.ts
+          set +e
+          pnpm exec vitest run shared/meetings.test.ts server/connected-reads.test.ts server/connected-calendar-pages.test.ts server/connector-tools-list.test.ts --reporter=json --outputFile="$RUNNER_TEMP/meeting-link-before.json"
+          before_status=$?
+          set -e
+          git restore --source=3ebd4e4111d7b07f576ccb545b8c10206c3099c4 -- shared/meetings.ts
+          node - "$RUNNER_TEMP/meeting-link-before.json" <<'NODE'
+          const assert = require("node:assert/strict");
+          const report = JSON.parse(require("node:fs").readFileSync(process.argv[2], "utf8"));
+          const failed = report.testResults.flatMap(file => file.assertionResults.filter(test => test.status === "failed").map(test => test.fullName));
+          assert.equal(report.numFailedTests, 4);
+          assert.equal(report.numPassedTests, 58);
+          console.log(JSON.stringify({ failed, passed: report.numPassedTests }, null, 2));
+          NODE
+          test "$before_status" -eq 1
+          git diff --exit-code
+      - run: pnpm typecheck
+      - run: pnpm exec vitest run shared/meetings.test.ts server/connected-reads.test.ts server/connected-calendar-pages.test.ts server/connector-tools-list.test.ts
+      - name: Lint source
+        id: lint
+        run: pnpm lint
+      - name: Check unchanged base if lint fails
+        if: failure() && steps.lint.outcome == 'failure'
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/omb-lint-base" 8eb147a79282c8282f10f4a7f33fc50c7ecae7dc
+          ln -s "$GITHUB_WORKSPACE/node_modules" "$RUNNER_TEMP/omb-lint-base/node_modules"
+          cd "$RUNNER_TEMP/omb-lint-base"
+          pnpm lint
