@@ -47,6 +47,16 @@ const at = (seq: number) => ({ seq, at: 1_000 + seq });
 const until = async (check: () => boolean) => { for (let i = 0; i < 200 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 5)); };
 
 describe("meetings", () => {
+  it("hands an app-scoped JaaS invitation unchanged to the Jitsi engine", async () => {
+    const engine = scriptedEngine([[{ ...at(1), type: "ended", reason: "meeting_ended" }]]);
+    const { meetings } = setup(engine);
+    const link = "https://8x8.vc/vpaas-magic-cookie-0123456789abcdef0123456789abcdef/WeeklySync?jwt=fixture-token";
+    const { record } = meetings.join({ botId: "b1", botName: "Ada", threadId: "t1", owner: "b1", link });
+    await until(() => record.phase === "ended");
+    expect(engine.join).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ url: link, platform: "jitsi" }));
+    expect(record).toMatchObject({ url: link, platform: "jitsi", phase: "ended" });
+  });
+
   it("follows a meeting: questions become fenced turns, tokens are supplied, and the end asks for notes", async () => {
     const engine = scriptedEngine([
       [{ ...at(1), type: "phase", phase: "in_meeting" }, { ...at(2), type: "participants", others: 2, names: ["Alice", "Bob"] }],

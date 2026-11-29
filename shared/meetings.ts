@@ -53,7 +53,9 @@ export function parseMeetingLink(raw: string): MeetingLink {
     return /^\/(l\/meetup-join|meet|v2|_#\/l\/meetup-join)/i.test(url.pathname) || /meetup-join/i.test(url.hash)
       ? { ok: true, platform: "teams", url: url.toString() } : { ok: false, error: NOT_A_MEETING };
   }
-  if (JITSI_HOSTS.test(host) && /^\/[^/]+\/?$/.test(url.pathname)) return { ok: true, platform: "jitsi", url: url.toString() };
+  const jitsiRoom = /^\/[^/]+\/?$/.test(url.pathname)
+    || (host === "8x8.vc" && /^\/vpaas-magic-cookie-[^/]+\/[^/]+\/?$/.test(url.pathname));
+  if (JITSI_HOSTS.test(host) && jitsiRoom) return { ok: true, platform: "jitsi", url: url.toString() };
   return { ok: false, error: NOT_A_MEETING };
 }
 

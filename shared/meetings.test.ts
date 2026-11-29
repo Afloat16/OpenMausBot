@@ -18,6 +18,24 @@ describe("meeting links", () => {
     }
   });
 
+  it.each(["", "/", "?jwt=fixture-token"])("accepts an app-scoped JaaS room with suffix %j", (suffix) => {
+    const link = `https://8x8.vc/vpaas-magic-cookie-0123456789abcdef0123456789abcdef/WeeklySync${suffix}`;
+    expect(parseMeetingLink(link)).toEqual({ ok: true, platform: "jitsi", url: link });
+    expect(findMeetingLink(`Join our meeting: <${link}>`)).toBe(link);
+  });
+
+  it.each([
+    "https://8x8.vc/tenant/room",
+    "https://8x8.vc/vpaas-magic-cookie-/room",
+    "https://8x8.vc/vpaas-magic-cookie-app/room/extra",
+    "https://meet.jit.si/tenant/room",
+    "https://8x8.vc.example.com/vpaas-magic-cookie-app/room",
+    "http://8x8.vc/vpaas-magic-cookie-app/room",
+    "https://user:password@8x8.vc/vpaas-magic-cookie-app/room",
+  ])("keeps the meeting host and room-path boundaries for %j", (link) => {
+    expect(parseMeetingLink(link).ok).toBe(false);
+  });
+
   it("finds a Teams link in a calendar description", () => {
     const description = "Join the meeting now <https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc%40thread.v2/0?context=x>. Meeting ID: 1";
     expect(findMeetingLink(description)).toBe("https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc%40thread.v2/0?context=x");
