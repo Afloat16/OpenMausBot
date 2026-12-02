@@ -18,6 +18,7 @@ import { ContinuedReply, MaskedDeltas, maskSecretHalves } from "./cut-reply-text
 import { CORRECTIVE_ROUND, NUDGE_ANNOUNCED_ACTION, TEXT_ONLY_ATTACHMENT_NOTE, TEXT_ONLY_SCREENSHOT_NOTE, UNREADABLE_CALL } from "./openai-chat-prompts.ts";
 import { ChatHttpError, completionError, httpErrorDetail, refusedToolCall, refusedToolCallFailure, rejectsReasoningReplay, rejectsToolsParameter, RejectedToolCallError, sseData, StreamTruncatedError, UnsupportedChatToolsError, UnsupportedReasoningReplayError, type ProviderBody } from "./openai-chat-refusals.ts";
 import { ChatRepeatGuard } from "./chat-repeat-guard.ts";
+import { ChatStreamLines } from "./chat-stream-lines.ts";
 import { TextCallHoldback, textToolCalls } from "./chat-text-tool-calls.ts";
 import { createModelRoutes, isOpenAIAddress, ModelRouteRefused, noRouteLeft, readResponsesStream, responsesRequest, routeRefusal, selectedReasoningEffort, type ModelRoute, type ResponseItem } from "./openai-responses.ts";
 import { appendNative } from "./native.ts";
@@ -324,7 +325,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
       const details = new ChatReasoningDetails();
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
-      let buffer = "";
+      const lines = new ChatStreamLines(2_000_000);
       const consumeDataLine = (line: string, atEof = false): boolean => {
         const data = sseData(line, failure);
         if (data === undefined) return false;
@@ -363,10 +364,10 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         return false;
       };
       try {
-        readLoop: for (;;) {
+        for (;;) {
           const { done, value } = await reader.read();
           if (done) {
-            buffer += decoder.decode();
+            const buffer = lines.finish(decoder.decode());
             const line = buffer.trim();
             if (line && line !== "data: [DONE]") consumeDataLine(line, true);
             // MiniMax's api.minimax.io/v1 closes the connection after the
@@ -381,14 +382,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
             throw new StreamTruncatedError("Stream ended before completion");
           }
           resetIdleTimer();
-          buffer += decoder.decode(value, { stream: true });
-          if (buffer.length > 2_000_000) throw new ChatProtocolError("provider stream frame exceeded the size limit");
-          let newline: number;
-          while ((newline = buffer.indexOf("\n")) !== -1) {
-            const line = buffer.slice(0, newline).trim();
-            buffer = buffer.slice(newline + 1);
-            if (consumeDataLine(line)) break readLoop;
-          }
+          if (lines.push(decoder.decode(value, { stream: true }), consumeDataLine)) break;
         }
       } finally {
         await reader.cancel().catch(() => {});
