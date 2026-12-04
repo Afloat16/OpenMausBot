@@ -27,8 +27,25 @@ function setup(options: { credentials?: typeof CREDENTIALS | null; now?: () => n
   const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items: ITEMS });
   let saved = options.credentials === undefined ? CREDENTIALS : options.credentials;
   let forgotten = 0;
-  const vault = new BitwardenLogins({ credentials: () => saved, run: fake.run, now: options.now, forgetAppData: () => { forgotten++; } });
-  return { vault, fake, setSaved: (value: typeof CREDENTIALS | null) => { saved = value; }, forgotten: () => forgotten };
+  let held: { command: string; entered: () => void; wait: Promise<void> } | undefined;
+  const vault = new BitwardenLogins({ credentials: () => saved, run: async (args, env) => {
+    const result = await fake.run(args, env);
+    if (held?.command === args[0]) {
+      const gate = held;
+      held = undefined;
+      gate.entered();
+      await gate.wait;
+    }
+    return result;
+  }, now: options.now, forgetAppData: () => { forgotten++; } });
+  const holdNext = (command: string) => {
+    let enter!: () => void, release!: () => void;
+    const entered = new Promise<void>((resolve) => { enter = resolve; });
+    const wait = new Promise<void>((resolve) => { release = resolve; });
+    held = { command, entered: enter, wait };
+    return { entered, release };
+  };
+  return { vault, fake, holdNext, setSaved: (value: typeof CREDENTIALS | null) => { saved = value; }, forgotten: () => forgotten };
 }
 
 describe("Bitwarden through its command line tool", () => {
@@ -193,5 +210,57 @@ describe("Bitwarden through its command line tool", () => {
     expect(forgotten()).toBe(1);
     expect(vault.status()).toEqual({ connected: false });
     expect(vault.items()).toEqual([]);
+  });
+
+  it.each(["bitwarden:i-github:github.com", "bitwarden:i-stripe"])("drops a pending value for %s after disconnecting", async (id) => {
+    const { vault, setSaved, holdNext } = setup();
+    await vault.refresh();
+    const gate = holdNext("get");
+    const reading = vault.read(id);
+    await gate.entered;
+    try {
+      setSaved(null);
+      await vault.disconnect();
+    } finally { gate.release(); }
+    expect(await reading).toEqual({});
+  });
+
+  it.each(["serverUrl", "clientId", "clientSecret", "password"] as const)("drops a pending value when the saved %s changes", async (field) => {
+    const { vault, setSaved, holdNext } = setup();
+    await vault.refresh();
+    const gate = holdNext("get");
+    const reading = vault.read("bitwarden:i-stripe");
+    await gate.entered;
+    setSaved({ ...CREDENTIALS, [field]: `${CREDENTIALS[field]}-changed` });
+    gate.release();
+    expect(await reading).toEqual({});
+  });
+
+  it("drops an old value even when the same account is connected again", async () => {
+    const { vault, holdNext } = setup();
+    await vault.refresh();
+    const gate = holdNext("get");
+    const reading = vault.read("bitwarden:i-stripe");
+    await gate.entered;
+    try { await vault.refresh({ ...CREDENTIALS }); }
+    finally { gate.release(); }
+    expect(await reading).toEqual({});
+    expect(await vault.read("bitwarden:i-stripe")).toEqual({ value: STRIPE_KEY });
+  });
+
+  it("does not fetch an item after disconnecting while a sync was finishing", async () => {
+    let now = 1_000_000;
+    const { vault, fake, setSaved, holdNext } = setup({ now: () => now });
+    await vault.refresh();
+    now += 61_000;
+    const gate = holdNext("sync");
+    const reading = vault.read("bitwarden:i-stripe");
+    await gate.entered;
+    try {
+      setSaved(null);
+      await vault.disconnect();
+    } finally { gate.release(); }
+    expect(await reading).toEqual({});
+    expect(fake.calls.filter((call) => call.startsWith("get item"))).toEqual([]);
   });
 });
