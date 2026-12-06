@@ -101,10 +101,17 @@ export async function withSavableFile(
       filePath,
       defaultName: path.basename(filePath),
       copyTo: async (destination) => {
-        await pipeline(
-          handle.createReadStream({ autoClose: false, start: 0 }),
-          fs.createWriteStream(destination),
-        );
+        const target = await fsp.open(destination, fs.constants.O_WRONLY | fs.constants.O_CREAT);
+        try {
+          if (isSameFile(await handle.stat({ bigint: true }), await target.stat({ bigint: true }))) return;
+          await target.truncate(0);
+          await pipeline(
+            handle.createReadStream({ autoClose: false, start: 0 }),
+            target.createWriteStream(),
+          );
+        } finally {
+          await target.close();
+        }
       },
     });
   } finally {

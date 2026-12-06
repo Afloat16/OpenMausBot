@@ -173,6 +173,63 @@ describe("save-file source handles", () => {
     fs.rmSync(destination);
   });
 
+  for (const destinationKind of ["same path", "hard link", "symlink"]) {
+    it(`keeps the source intact when saving to the ${destinationKind}`, { skip: destinationKind === "symlink" && !canSymlink }, async () => {
+      const source = path.join(botHome, `save-${destinationKind}.bin`);
+      const destination = destinationKind === "same path" ? source : path.join(home, `save-${destinationKind}.bin`);
+      const content = Buffer.alloc(128 * 1024, 0x5a);
+      fs.writeFileSync(source, content);
+      if (destinationKind === "hard link") fs.linkSync(source, destination);
+      if (destinationKind === "symlink") fs.symlinkSync(source, destination);
+      try {
+        await withSavableFile(source, { home }, ({ copyTo }) => copyTo(destination));
+        assert.ok(fs.readFileSync(source).equals(content), "source bytes changed");
+        assert.ok(fs.readFileSync(destination).equals(content), "destination bytes changed");
+      } finally {
+        if (destination !== source) fs.rmSync(destination, { force: true });
+        fs.rmSync(source, { force: true });
+      }
+    });
+  }
+
+  it("checks the opened destination when it becomes a hard link before copying", async () => {
+    const source = path.join(botHome, "replaced-destination.bin");
+    const destination = path.join(home, "replaced-destination.bin");
+    fs.writeFileSync(source, "keep the original bytes");
+    fs.writeFileSync(destination, "old destination");
+    const fsp = {
+      ...fs.promises,
+      open: async (target, flags) => {
+        if (target === destination) {
+          fs.rmSync(destination);
+          fs.linkSync(source, destination);
+        }
+        return fs.promises.open(target, flags);
+      },
+    };
+    try {
+      await withSavableFile(source, { home, fsp }, ({ copyTo }) => copyTo(destination));
+      assert.equal(fs.readFileSync(source, "utf8"), "keep the original bytes");
+      assert.equal(fs.readFileSync(destination, "utf8"), "keep the original bytes");
+    } finally {
+      fs.rmSync(destination, { force: true });
+      fs.rmSync(source, { force: true });
+    }
+  });
+
+  it("replaces an existing destination without leaving its old suffix", async () => {
+    const source = path.join(botHome, "workspaces", "bot", "report.docx");
+    const destination = path.join(home, "older-report.docx");
+    fs.writeFileSync(destination, "the older report was longer");
+    try {
+      await withSavableFile(source, { home }, ({ copyTo }) => copyTo(destination));
+      assert.equal(fs.readFileSync(destination, "utf8"), "docx");
+      assert.equal(fs.readFileSync(source, "utf8"), "docx");
+    } finally {
+      fs.rmSync(destination, { force: true });
+    }
+  });
+
   it("does not follow a symlink swap after the source is opened", { skip: !canSymlink || process.platform === "win32" }, async () => {
     const source = path.join(botHome, "workspaces", "bot", "report.docx");
     const moved = `${source}.moved`;
