@@ -690,15 +690,15 @@ export function threadsReferencing(fragment: string): string[] {
   return (prepared("SELECT DISTINCT thread_id FROM messages WHERE instr(json, ?) > 0").all(fragment) as Array<{ thread_id: string }>).map((row) => row.thread_id);
 }
 
-export function searchMessages(query: string, limit = 40, threadId?: string): SearchHit[] {
-  return searchMessagesInDatabase(db(), query, limit, threadId);
+export function searchMessages(query: string, limit = 40, threadId?: string, allowedThreadIds?: readonly string[]): SearchHit[] {
+  return searchMessagesInDatabase(db(), query, limit, threadId, allowedThreadIds);
 }
 
-export function searchMessagesAsync(query: string, limit = 40, threadId?: string): Promise<SearchHit[]> {
+export function searchMessagesAsync(query: string, limit = 40, threadId?: string, allowedThreadIds?: readonly string[]): Promise<SearchHit[]> {
   if (!query.trim()) return Promise.resolve([]);
   db(); // The owner initializes/migrates the schema before any read-only scan.
   searchWorker ??= new MessageSearchWorker(DB_FILE());
-  return searchWorker.search(query, limit, threadId);
+  return searchWorker.search(query, limit, threadId, allowedThreadIds);
 }
 
 export interface RecallHit {

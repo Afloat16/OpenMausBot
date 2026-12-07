@@ -29,22 +29,30 @@ function matchSpan(text: string, needle: string): { start: number; length: numbe
   return null;
 }
 
-export function searchMessagesInDatabase(database: DatabaseSync, query: string, limit = 40, threadId?: string): SearchHit[] {
+export function searchMessagesInDatabase(database: DatabaseSync, query: string, limit = 40, threadId?: string, allowedThreadIds?: readonly string[]): SearchHit[] {
   const needle = query.trim().toLowerCase();
-  if (!needle) return [];
+  if (!needle || allowedThreadIds?.length === 0) return [];
   // SQLite's built-in lower() folds ASCII only; match the query and snippet's Unicode lowercase rules.
   database.function("omb_search_lower", { deterministic: true }, (value) => typeof value === "string" ? value.toLowerCase() : null);
   const pattern = `%${needle.replace(/([\\%_])/g, "\\$1")}%`;
-  const scope = threadId ? "thread_id = ? AND " : "";
+  const scopes: string[] = [];
+  const bindings: string[] = [];
+  if (threadId) {
+    scopes.push("thread_id = ?");
+    bindings.push(threadId);
+  }
+  if (allowedThreadIds !== undefined) {
+    scopes.push("thread_id IN (SELECT value FROM json_each(?))");
+    bindings.push(JSON.stringify(allowedThreadIds));
+  }
+  const scope = scopes.length ? `${scopes.join(" AND ")} AND ` : "";
   const statement = database.prepare(
     "SELECT thread_id, id, at, role, kind, text, json_extract(json, '$.tool.name') AS tool_name, json_extract(json, '$.from.name') AS from_name FROM messages " +
       `WHERE ${scope}((kind = 'text' AND text IS NOT NULL AND omb_search_lower(text) LIKE ? ESCAPE '\\') ` +
       "   OR (kind = 'activity' AND tool_name IS NOT NULL AND omb_search_lower(tool_name) LIKE ? ESCAPE '\\')) " +
       "ORDER BY at DESC LIMIT ?",
   );
-  const rows = (threadId
-    ? statement.all(threadId, pattern, pattern, limit)
-    : statement.all(pattern, pattern, limit)) as Array<{
+  const rows = statement.all(...bindings, pattern, pattern, limit) as Array<{
     thread_id: string;
     id: string;
     at: number;

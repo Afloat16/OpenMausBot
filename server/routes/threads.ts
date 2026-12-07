@@ -554,7 +554,10 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
         if (!ids) activePaths.set(threadId, (ids = new Set(store.activePath(threadId).map((m) => m.id))));
         return ids.has(messageId);
       };
-      const found = await searchMessagesAsync(q, visible.everything ? limit : Math.min(limit * 10, 1_000), threadId);
+      const allowedThreadIds = visible.everything || threadId ? undefined : [...new Set(
+        [...store.bots, ...store.groups].flatMap(owner => [owner.threadId, ...(owner.tasks ?? []).map(task => task.threadId)]),
+      )].filter(id => visible.thread(id));
+      const found = await searchMessagesAsync(q, limit, threadId, allowedThreadIds);
       // A scan may outlive a revocation or audience edit: authorize again after the await.
       if (HOSTED_WORKSPACE && auth.kind === "session") {
         const failure = workspaceAccess ? await workspaceAccess.authorize(req, auth)

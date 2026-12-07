@@ -31,6 +31,30 @@ it("sees committed writes and deletions without restarting the worker", async ()
   expect(await searchMessagesAsync("newly committed")).toEqual([]);
 });
 
+it("applies the allowed threads before the result limit", async () => {
+  for (let i = 0; i < 25; i++) {
+    insertMessage("hidden", { id: `hidden-${i}`, at: 100 + i, role: "user", kind: "text", text: "visible-search" });
+  }
+  insertMessage("a", { id: "shown-text", at: 10, role: "user", kind: "text", text: "visible-search" });
+  insertMessage("b", { id: "shown-tool", at: 11, role: "bot", kind: "activity", tool: { name: "visible-search", ok: true } });
+  for (const search of [searchMessages, searchMessagesAsync]) {
+    expect((await search("visible-search", 2, undefined, ["a", "b"])).map(hit => hit.messageId)).toEqual(["shown-tool", "shown-text"]);
+    expect(await search("visible-search", 2, undefined, [])).toEqual([]);
+    expect(await search("visible-search", 2, "a", ["b"])).toEqual([]);
+    expect((await search("visible-search", 2, "a", ["a", "b"])).map(hit => hit.messageId)).toEqual(["shown-text"]);
+    expect((await search("visible-search", 2)).map(hit => hit.messageId)).toEqual(["hidden-24", "hidden-23"]);
+  }
+});
+
+it("binds large allowed-thread sets without treating IDs as query syntax", async () => {
+  const threadId = "世界'\\\"%_";
+  insertMessage(threadId, { id: "quoted", at: 10, role: "user", kind: "text", text: "Hello 10%_\\" });
+  const allowed = [...Array.from({ length: 33_000 }, (_, i) => `missing-${i}`), threadId, threadId];
+  const expected = searchMessages("10%_\\", 2, threadId);
+  expect(searchMessages("10%_\\", 2, undefined, allowed)).toEqual(expected);
+  expect(await searchMessagesAsync("10%_\\", 2, undefined, allowed)).toEqual(expected);
+});
+
 it("bounds outstanding scans and releases capacity after completion", async () => {
   const pending = Array.from({ length: 8 }, () => searchMessagesAsync("hello"));
   await expect(searchMessagesAsync("hello")).rejects.toMatchObject({ status: 503 });

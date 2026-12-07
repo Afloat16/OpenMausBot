@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -188,6 +189,7 @@ posixOnly("per-bot visibility on a shared workspace", () => {
     expect(roomPub.status).toBe(201);
     expect(roomMixed.status).toBe(201);
     ids.roomPub = roomPub.body.group.id;
+    ids.roomPubThread = roomPub.body.group.threadId;
     ids.roomMixed = roomMixed.body.group.id;
     const later = Date.now() + 86_400_000;
     const routine = await api("POST", "/api/routines", { name: "Payslips", botId: hr.id, prompt: "Prepare payslips.", enabled: false,
@@ -319,6 +321,42 @@ posixOnly("per-bot visibility on a shared workspace", () => {
 
     const map = (await api("GET", "/api/team-map", undefined, BOB)).body;
     expect(JSON.stringify(map)).not.toContain(ids.hr);
+  });
+
+  it("fills search results from visible bot and room conversations despite newer hidden matches", async () => {
+    const botTask = await api("POST", `/api/bots/${ids.pub}/tasks`, { title: "Search task", select: false }, BOSS);
+    const roomTask = await api("POST", `/api/groups/${ids.roomPub}/tasks`, { title: "Search task", activate: false }, BOSS);
+    expect(botTask.status).toBe(201);
+    expect(roomTask.status).toBe(201);
+    const visibleThreads = [ids.pubThread, botTask.body.task.threadId, ids.roomPubThread, roomTask.body.task.threadId];
+    const query = "search-visible-limit-needle";
+    const database = new DatabaseSync(join(home, ".openmausbot", "messages.db"));
+    try {
+      database.exec("PRAGMA busy_timeout = 5000");
+      const insert = database.prepare("INSERT INTO messages (thread_id, id, at, role, kind, text, json) VALUES (?, ?, ?, 'user', 'text', ?, ?)");
+      const seed = (threadId: string, id: string, at: number) => insert.run(threadId, id, at, query, JSON.stringify({ id, at, role: "user", kind: "text", text: query }));
+      visibleThreads.forEach((threadId, i) => seed(threadId, `search-visible-${i}`, i + 1));
+      for (let i = 0; i < 45; i++) seed(ids.hrThread, `search-hidden-${i}`, 100 + i);
+
+      const bob = await api("GET", `/api/search?q=${query}&limit=4`, undefined, BOB);
+      expect(bob.status).toBe(200);
+      expect(bob.body.hits.map((hit: any) => hit.threadId)).toEqual([...visibleThreads].reverse());
+      expect(bob.body.hits.map((hit: any) => hit.messageId)).toEqual(["search-visible-3", "search-visible-2", "search-visible-1", "search-visible-0"]);
+      for (const person of [ADA, BOSS]) {
+        const result = await api("GET", `/api/search?q=${query}&limit=4`, undefined, person);
+        expect(result.status).toBe(200);
+        expect(result.body.hits.map((hit: any) => hit.messageId)).toEqual(["search-hidden-44", "search-hidden-43", "search-hidden-42", "search-hidden-41"]);
+      }
+      const scoped = await api("GET", `/api/search?q=${query}&limit=4&threadId=${ids.pubThread}`, undefined, BOB);
+      expect(scoped.status).toBe(200);
+      expect(scoped.body.hits.map((hit: any) => hit.messageId)).toEqual(["search-visible-0"]);
+      expect((await api("GET", `/api/search?q=${query}&threadId=${ids.hrThread}`, undefined, BOB)).status).toBe(404);
+    } finally {
+      database.prepare("DELETE FROM messages WHERE text = ?").run(query);
+      database.close();
+      await api("DELETE", `/api/bots/${ids.pub}/tasks/${botTask.body.task.threadId}`, undefined, BOSS);
+      await api("DELETE", `/api/groups/${ids.roomPub}/tasks/${roomTask.body.task.threadId}`, undefined, BOSS);
+    }
   });
 
   it("marks as seen only the failed routine runs a member may see", async () => {
