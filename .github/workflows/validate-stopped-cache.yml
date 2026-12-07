@@ -64,5 +64,9 @@
         }
       ]
     }
+  },
+  "concurrency": {
+    "group": "stopped-cache-fixture-${{ github.ref }}",
+    "cancel-in-progress": false
   }
 }
