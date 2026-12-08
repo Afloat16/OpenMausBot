@@ -16,6 +16,8 @@ const fake = vi.hoisted(() => ({
 }));
 vi.mock("nodemailer", () => ({ createTransport: () => { fake.smtpCalls++; return { sendMail: async ({ raw, envelope }: any) => { fake.raw = raw; return { accepted: envelope.to }; }, close() {} }; } }));
 vi.mock("imapflow", () => ({ ImapFlow: class {
+  capabilities = new Map([["UIDPLUS", true]]);
+  enabled = new Set<string>();
   on() {} async connect() {} async logout() {}
   async list() { return fake.boxes; }
   async getMailboxLock() { return { release() {} }; }

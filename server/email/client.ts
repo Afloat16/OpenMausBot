@@ -538,7 +538,7 @@ export async function saveDraft(account: EmailAccount, guard: EmailGuard, input:
       const result = { mailbox: folder, ...(saved && saved.uid ? { uid: saved.uid } : {}) };
       if (!input.replaceUid) return result;
       // The new draft is saved by now: a failed removal is reported, not thrown, so it is not saved again.
-      const removed = await client.messageDelete(String(input.replaceUid), { uid: true }).catch(() => false);
+      const removed = foldedCapability(client, "UIDPLUS") && await client.messageDelete(String(input.replaceUid), { uid: true }).catch(() => false);
       return { ...result, ...(removed ? { replaced: input.replaceUid } : { oldDraftKept: input.replaceUid }) };
     } finally { lock.release(); }
   });
