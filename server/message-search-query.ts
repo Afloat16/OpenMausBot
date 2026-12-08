@@ -12,17 +12,61 @@ export interface SearchHit {
   from?: string;
 }
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const searchText = (text: string) => text.toLowerCase().normalize("NFC");
+
+function originalNormalizationSpan(text: string, hit: number, length: number): { start: number; length: number } {
+  const stop = hit + length;
+  let foldedAt = 0, start = text.length, end = 0;
+  for (const { segment, index } of graphemes.segment(text)) {
+    const normalized = segment.normalize("NFC");
+    const next = foldedAt + normalized.length;
+    if (next > hit) {
+      if (normalized === segment) {
+        start = Math.min(start, index + Math.max(0, hit - foldedAt));
+        end = Math.max(end, index + Math.min(segment.length, stop - foldedAt));
+      } else {
+        const origins = new Map<string, { spans: Array<{ start: number; end: number }>; used: number }>();
+        let at = index;
+        for (const character of segment) {
+          for (const part of character.normalize("NFD")) {
+            const entry = origins.get(part) ?? { spans: [], used: 0 };
+            entry.spans.push({ start: at, end: at + character.length });
+            origins.set(part, entry);
+          }
+          at += character.length;
+        }
+        let normalizedAt = foldedAt;
+        for (const character of normalized) {
+          const overlaps = normalizedAt < stop && normalizedAt + character.length > hit;
+          for (const part of character.normalize("NFD")) {
+            const entry = origins.get(part)!;
+            const span = entry.spans[entry.used++]!;
+            if (overlaps) { start = Math.min(start, span.start); end = Math.max(end, span.end); }
+          }
+          normalizedAt += character.length;
+        }
+      }
+    }
+    if (next >= stop) break;
+    foldedAt = next;
+  }
+  return { start, length: end - start };
+}
+
 function matchSpan(text: string, needle: string): { start: number; length: number } | null {
-  const folded = text.toLowerCase();
-  const hit = folded.indexOf(needle);
+  const lowered = text.toLowerCase();
+  const folded = lowered.normalize("NFC");
+  let hit = folded.indexOf(needle), length = needle.length;
   if (hit < 0) return null;
-  if (folded.length === text.length) return { start: hit, length: needle.length };
+  if (folded !== lowered) ({ start: hit, length } = originalNormalizationSpan(lowered, hit, length));
+  if (lowered.length === text.length) return { start: hit, length };
   let at = 0, foldedAt = 0, start: number | undefined;
   for (const character of text) {
     const next = at + character.length;
     const foldedNext = foldedAt + character.toLowerCase().length;
     if (start === undefined && hit < foldedNext) start = at;
-    if (hit + needle.length <= foldedNext) return { start: start!, length: next - start! };
+    if (hit + length <= foldedNext) return { start: start!, length: next - start! };
     at = next;
     foldedAt = foldedNext;
   }
@@ -30,10 +74,10 @@ function matchSpan(text: string, needle: string): { start: number; length: numbe
 }
 
 export function searchMessagesInDatabase(database: DatabaseSync, query: string, limit = 40, threadId?: string): SearchHit[] {
-  const needle = query.trim().toLowerCase();
+  const needle = searchText(query.trim());
   if (!needle) return [];
   // SQLite's built-in lower() folds ASCII only; match the query and snippet's Unicode lowercase rules.
-  database.function("omb_search_lower", { deterministic: true }, (value) => typeof value === "string" ? value.toLowerCase() : null);
+  database.function("omb_search_lower", { deterministic: true }, (value) => typeof value === "string" ? searchText(value) : null);
   const pattern = `%${needle.replace(/([\\%_])/g, "\\$1")}%`;
   const scope = threadId ? "thread_id = ? AND " : "";
   const statement = database.prepare(
