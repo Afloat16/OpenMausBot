@@ -231,9 +231,9 @@ export function reachThreads(input: {
   }
   const words = (input.query ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 0);
   const found = others.flatMap((thread) => {
-    const notes = notesOf(thread.threadId).text;
+    const notes = words.length > 0 ? notesOf(thread.threadId).text : undefined;
     const title = (thread.title ?? "").toLowerCase();
-    const haystack = `${title}\n${notes.toLowerCase()}`;
+    const haystack = `${title}\n${notes?.toLowerCase() ?? ""}`;
     if (!words.every((word) => haystack.includes(word))) return [];
     return [{ thread, notes, titled: words.filter((word) => title.includes(word)).length }];
   }).sort((a, b) => b.titled - a.titled || (b.thread.updatedAt ?? b.thread.createdAt ?? 0) - (a.thread.updatedAt ?? a.thread.createdAt ?? 0));
@@ -244,7 +244,7 @@ export function reachThreads(input: {
       threadId: thread.threadId,
       ...(thread.title ? { title: thread.title } : {}),
       ...(thread.updatedAt ?? thread.createdAt ? { updatedAt: thread.updatedAt ?? thread.createdAt } : {}),
-      notes: cut(notes, NOTES_PREVIEW_CHARS).text,
+      notes: cut(notes ?? notesOf(thread.threadId).text, NOTES_PREVIEW_CHARS).text,
     })),
   };
 }
