@@ -1,0 +1,193 @@
+name: Validate queued calendar usage attribution
+on:
+  push:
+    branches: [validate/queued-calendar-usage-9273-20261209]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  CANDIDATE: 666686fe8eb18024b16875288778fa7cdef7f4e1
+  SOURCE_PARENT: 8cdd627f4e49e61d73bb7507b0d732c714f55e26
+  PR_BASE: 181d94661c3744f84735700852678ddc36cb7a9c
+  UPSTREAM_BASE: 04312921c9d87c48277b1946d297f673e4defbf3
+jobs:
+  verify:
+    name: ${{ matrix.mode }} queued calendar usage attribution
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: before
+            source: 8cdd627f4e49e61d73bb7507b0d732c714f55e26
+            tree: f9aaf9d74f310e19c1f1b24ce4760e07e8835bbe
+          - mode: after
+            source: 666686fe8eb18024b16875288778fa7cdef7f4e1
+            tree: 1ab2e5627f96a278be79c46dc229b292adad4d2e
+    env:
+      MODE: ${{ matrix.mode }}
+      SOURCE_HEAD: ${{ matrix.source }}
+      SOURCE_TREE: ${{ matrix.tree }}
+      OMB_VITEST_E2E: all
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: Select exact source and verify unchanged full PR scope
+        id: source
+        run: |
+          mkdir -p "$RUNNER_TEMP/queued-calendar-fixtures"
+          printf 'TMPDIR=%s/queued-calendar-fixtures\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          git show "$GITHUB_SHA:.github/validation/verify-queued-calendar-usage.py" > "$RUNNER_TEMP/verify-queued-calendar-usage.py"
+          git checkout --detach "$SOURCE_HEAD"
+          test "$(git rev-parse HEAD)" = "$SOURCE_HEAD"
+          test "$(git rev-parse HEAD^{tree})" = "$SOURCE_TREE"
+          git fetch --filter=blob:none --no-tags https://github.com/milind-soni/OpenMausBot.git "$UPSTREAM_BASE"
+          git update-ref refs/remotes/origin/main "$UPSTREAM_BASE"
+          test "$(git merge-base origin/main HEAD)" = "$PR_BASE"
+          python3 - <<'PY'
+          import json, os, subprocess
+          def git(*args):
+              return subprocess.check_output(["git", *args], text=True).strip()
+          expected = ["scripts/ci-scope.mjs", "scripts/ci-scope.test.ts", "server/engine-images-board.e2e.test.ts",
+                      "server/engine-images-room.e2e.test.ts", "server/index.ts"]
+          assert git("diff", "--name-only", os.environ["PR_BASE"], "HEAD").splitlines() == expected
+          if os.environ["MODE"] == "after":
+              assert git("rev-parse", "HEAD^") == os.environ["SOURCE_PARENT"]
+              assert git("diff", "--name-only", "HEAD^", "HEAD").splitlines() == [
+                  "server/engine-images-room.e2e.test.ts", "server/index.ts"]
+              assert git("show", "-s", "--format=%an <%ae>") == "Afloat <ShuffleMonkey@163.com>"
+          assert not git("status", "--porcelain")
+          print(json.dumps({"source": os.environ["SOURCE_HEAD"], "tree": os.environ["SOURCE_TREE"],
+                            "base": os.environ["PR_BASE"], "fullPrFiles": expected}))
+          PY
+      - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Original frozen dependency installation
+        run: pnpm install --frozen-lockfile
+      - name: Verify installed source and toolchain
+        id: identity
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_HEAD"
+          test "$(git rev-parse HEAD^{tree})" = "$SOURCE_TREE"
+          test -z "$(git status --porcelain)"
+          node --version
+          pnpm --version
+          test "$(pnpm --version)" = "10.33.0"
+      - name: Prepare original Electron test runtime
+        run: node --input-type=commonjs -e "require('electron')"
+      - name: Actual queued-calendar usage and existing board/room image policy
+        id: focused
+        run: |
+          file=server/engine-images-room.e2e.test.ts
+          if [ "$MODE" = before ]; then
+            git show "$CANDIDATE:$file" > "$file"
+            test "$(git hash-object server/index.ts)" = "3069fbde41bc383020f63f0397aef8d5540ad0c8"
+          fi
+          trap 'git restore --source="$SOURCE_HEAD" -- "$file"' EXIT
+          set +e
+          pnpm exec vitest run server/engine-images-board.e2e.test.ts server/engine-images-room.e2e.test.ts --reporter=verbose --reporter=json --outputFile.json="$RUNNER_TEMP/queued-calendar-$MODE.json" 2>&1 | tee "$RUNNER_TEMP/queued-calendar-$MODE.log"
+          result=${PIPESTATUS[0]}
+          set -e
+          export TEST_STATUS="$result"
+          python3 "$RUNNER_TEMP/verify-queued-calendar-usage.py"
+      - name: Existing calendar scheduler controls
+        if: matrix.mode == 'after'
+        run: |
+          pnpm exec vitest run server/calendar-calls.test.ts --reporter=verbose --reporter=json --outputFile.json="$RUNNER_TEMP/calendar-manager.json" 2>&1 | tee "$RUNNER_TEMP/calendar-manager.log"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          result = json.loads((Path(os.environ["RUNNER_TEMP"]) / "calendar-manager.json").read_text())
+          assert result["success"] and result["numPassedTests"] == result["numTotalTests"] == 11
+          assert result["numFailedTests"] == 0
+          print("Existing CalendarCallManager: 11 tests passed")
+          PY
+      - name: Original CI selection and verification-documentation checks
+        if: matrix.mode == 'after'
+        run: pnpm exec vitest run scripts/ci-scope.test.ts scripts/ci-linux-lanes.test.ts scripts/ci-workflow.test.ts scripts/testing/verification-docs.test.ts 2>&1 | tee "$RUNNER_TEMP/ci-selection.log"
+      - name: Original locale catalogs check
+        if: matrix.mode == 'after'
+        run: pnpm i18n:check 2>&1 | tee "$RUNNER_TEMP/locale-catalogs.log"
+      - name: Original model manifest check
+        if: matrix.mode == 'after'
+        run: node scripts/check-model-manifest.mjs --against "$UPSTREAM_BASE" 2>&1 | tee "$RUNNER_TEMP/model-manifest.log"
+      - name: Original contrast check
+        if: matrix.mode == 'after'
+        run: pnpm check:contrast 2>&1 | tee "$RUNNER_TEMP/contrast.log"
+      - name: Original lint
+        if: matrix.mode == 'after'
+        run: pnpm lint 2>&1 | tee "$RUNNER_TEMP/lint.log"
+      - name: Original announcements check
+        if: matrix.mode == 'after'
+        run: node scripts/check-announcements.mjs --against "$UPSTREAM_BASE" 2>&1 | tee "$RUNNER_TEMP/announcements.log"
+      - name: Original source guards
+        if: matrix.mode == 'after'
+        run: pnpm exec vitest run src/locales/ scripts/testing/file-size-ratchet.test.ts scripts/testing/index-route-ratchet.test.ts scripts/testing/store-read-ratchet.test.ts scripts/testing/tighten-ratchets.test.ts scripts/testing/comment-history.test.ts scripts/testing/lazy-server-modules.test.ts scripts/testing/duration-sequencer.test.ts scripts/testing/host-e2e.test.ts scripts/testing/ci-retry-list.test.ts src/lib/copy-text.guard.test.ts src/components/Select.guard.test.ts --reporter=default --reporter=github-actions 2>&1 | tee "$RUNNER_TEMP/source-guards.log"
+      - name: Original typecheck
+        if: matrix.mode == 'after'
+        run: pnpm typecheck 2>&1 | tee "$RUNNER_TEMP/typecheck.log"
+      - name: Original Electron syntax check
+        if: matrix.mode == 'after'
+        run: pnpm check:electron 2>&1 | tee "$RUNNER_TEMP/electron-syntax.log"
+      - name: Original production UI build
+        if: matrix.mode == 'after'
+        run: pnpm exec vite build 2>&1 | tee "$RUNNER_TEMP/ui-build.log"
+      - name: Original pre-push hook with dependencies and actual PR merge base
+        if: matrix.mode == 'after'
+        run: |
+          test -x node_modules/.bin/oxlint
+          test "$(git rev-parse origin/main)" = "$UPSTREAM_BASE"
+          test "$(git merge-base origin/main HEAD)" = "$PR_BASE"
+          test -z "${OMB_SKIP_HOOKS:-}"
+          printf 'refs/heads/fix/room-handoff-queued-calendar-9272 %s refs/heads/fix/room-handoff-queued-calendar-9272 %s\n' "$SOURCE_HEAD" "$SOURCE_PARENT" | sh scripts/git-hooks/pre-push origin https://github.com/Afloat16/OpenMausBot.git 2>&1 | tee "$RUNNER_TEMP/pre-push-hook.log"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          text = (Path(os.environ["RUNNER_TEMP"]) / "pre-push-hook.log").read_text()
+          assert "pre-push: 5 changed file(s) checked in " in text, text
+          for incomplete in ["skipped", "no dependencies", "so CI", "could not read", "did not finish", "did not settle", "out of time"]:
+              assert incomplete not in text, text
+          PY
+      - name: Verify unchanged exact source and index
+        if: ${{ !cancelled() && steps.identity.outcome == 'success' }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_HEAD"
+          test "$(git rev-parse HEAD^{tree})" = "$SOURCE_TREE"
+          git diff --check
+          test -z "$(git status --porcelain)"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          paths = sorted(str(path) for path in (Path(os.environ["TMPDIR"]) / "openmausbot-verification-evidence").glob("server-*.log"))
+          print(json.dumps({"isolated_server_logs": paths}, indent=2))
+          PY
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: calendar-queued-calendar-${{ matrix.mode }}
+          retention-days: 7
+          path: |
+            ${{ runner.temp }}/queued-calendar-*.json
+            ${{ runner.temp }}/queued-calendar-*.log
+            ${{ runner.temp }}/calendar-manager.*
+            ${{ runner.temp }}/ci-selection.log
+            ${{ runner.temp }}/locale-catalogs.log
+            ${{ runner.temp }}/model-manifest.log
+            ${{ runner.temp }}/contrast.log
+            ${{ runner.temp }}/lint.log
+            ${{ runner.temp }}/announcements.log
+            ${{ runner.temp }}/source-guards.log
+            ${{ runner.temp }}/typecheck.log
+            ${{ runner.temp }}/electron-syntax.log
+            ${{ runner.temp }}/ui-build.log
+            ${{ runner.temp }}/pre-push-hook.log
+            ${{ runner.temp }}/queued-calendar-fixtures/openmausbot-verification-evidence/server-*.log
