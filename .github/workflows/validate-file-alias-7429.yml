@@ -1,4 +1,5 @@
 name: Validate bound file copy aliases
+run-name: File aliases 855fe5f after enabling fork Actions
 on:
   push:
     branches: [validation/file-alias-7429-20261209]

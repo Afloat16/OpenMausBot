@@ -71,10 +71,13 @@ try {
     console.log(JSON.stringify({ proof: 'official isolated server save/read/run', fixed, case: index + 1, ...test, copiedSelectedFile: archive === content }));
   }
 } finally {
-  writeFileSync(join(evidenceDir, 'receipts.json'), JSON.stringify(evidence, null, 2));
-  copyFileSync(logPath, join(evidenceDir, 'server.log'));
-  await session.close();
-  rmSync(callRoot, { recursive: true, force: true });
+  try {
+    writeFileSync(join(evidenceDir, 'receipts.json'), JSON.stringify(evidence, null, 2));
+    copyFileSync(logPath, join(evidenceDir, 'server.log'));
+  } finally {
+    try { await session.close(); }
+    finally { rmSync(callRoot, { recursive: true, force: true }); }
+  }
 }
 assert.equal(existsSync(dataDir), false);
 assert.equal(existsSync(logPath), true);
