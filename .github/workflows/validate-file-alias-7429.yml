@@ -1,0 +1,104 @@
+name: Validate bound file copy aliases
+on:
+  push:
+    branches: [validation/file-alias-7429-20261209]
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: File alias ${{ matrix.stage }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        stage: [before, after]
+    env:
+      SOURCE: 855fe5ffbd1cdcc044a1b03e388f05ccdc841fef
+      BEFORE: 63f81a6073e53f0bc0cd4b725a38a5efd46fb8d6
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: Check out exact candidate
+        run: |
+          cp .github/validation/file-alias-proof.ts "$RUNNER_TEMP/file-alias-proof.ts"
+          git checkout --detach "$SOURCE"
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(git hash-object shared/skill-burger/draft.ts)" = ebf39dc57b7afe73a02d1aa2bc699e81c91cbf22
+          test "$(git hash-object server/skill-burger/file-targets.test.ts)" = a676ae2ff6fd623d5eb67672bad7cd4c6901cb1c
+      - name: Restore only prior production source
+        if: matrix.stage == 'before'
+        run: |
+          git show "$BEFORE:shared/skill-burger/draft.ts" > shared/skill-burger/draft.ts
+          test "$(git hash-object shared/skill-burger/draft.ts)" = fa0b36dcef1224fa3633c888f860970748b11fb1
+      - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Prove prior-source counterexamples and passing controls
+        if: matrix.stage == 'before'
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { spawnSync } from 'node:child_process';
+          import { readFileSync } from 'node:fs';
+          import { join } from 'node:path';
+          const report = join(process.env.RUNNER_TEMP, 'file-alias-before.json');
+          const run = spawnSync('pnpm', ['exec', 'vitest', 'run', 'server/skill-burger/file-targets.test.ts', '-t', 'shares the saved file binding across|does not alias a file in another directory|keeps an alias literal|preserves an unquoted copy operand', '--reporter=default', '--reporter=json', `--outputFile.json=${report}`], { stdio: 'inherit' });
+          const result = JSON.parse(readFileSync(report, 'utf8'));
+          assert.equal(run.status, 1);
+          assert.equal(result.numFailedTests, 8);
+          assert.equal(result.numPassedTests, 10);
+          console.log(JSON.stringify({ previousSourceFailures: result.numFailedTests, passingControls: result.numPassedTests, totalNewCases: 18 }));
+          NODE
+      - name: Complete related tests and source size guard
+        if: matrix.stage == 'after'
+        run: pnpm exec vitest run shared/skill-burger server/skill-burger src/components/skill-burger scripts/testing/file-size-ratchet.test.ts --reporter=default --reporter=json --outputFile.json=${{ runner.temp }}/file-alias-after.json
+      - name: Original typecheck
+        if: matrix.stage == 'after'
+        run: pnpm typecheck
+      - name: Repository lint
+        if: matrix.stage == 'after'
+        run: pnpm lint
+      - name: Real pre-push hook against upstream main
+        if: matrix.stage == 'after'
+        run: |
+          git fetch --no-tags --filter=blob:none https://github.com/milind-soni/OpenMausBot.git +refs/heads/main:refs/remotes/origin/main
+          test -x node_modules/.bin/oxlint
+          test -z "${OMB_SKIP_HOOKS:-}"
+          printf '%s %s %s %s\n' refs/heads/fix/parameterize-workflow-file-targets "$SOURCE" refs/heads/fix/parameterize-workflow-file-targets "$BEFORE" | sh scripts/git-hooks/pre-push | tee "$RUNNER_TEMP/file-alias-pre-push.log"
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          import { join } from 'node:path';
+          const log = readFileSync(join(process.env.RUNNER_TEMP, 'file-alias-pre-push.log'), 'utf8');
+          assert.match(log, /[1-9]\d* changed file\(s\) checked in/);
+          assert.doesNotMatch(log, /skipped|no dependencies|could not read|out of time|did not settle|did not finish|not checked out/);
+          NODE
+      - name: Official isolated server save read and real run
+        run: node --experimental-strip-types "$RUNNER_TEMP/file-alias-proof.ts" ${{ matrix.stage }}
+      - name: Confirm exact source and unchanged storage contract
+        if: matrix.stage == 'after'
+        run: |
+          git diff --exit-code "$SOURCE" -- shared server src scripts package.json pnpm-lock.yaml
+          git diff --check "$BEFORE" "$SOURCE"
+          test "$(git rev-parse "$SOURCE:shared/skill-burger/file-target.ts")" = "$(git rev-parse "$BEFORE:shared/skill-burger/file-target.ts")"
+          test "$(git rev-parse "$SOURCE:server/skill-burger/runner.ts")" = "$(git rev-parse "$BEFORE:server/skill-burger/runner.ts")"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: file-alias-${{ matrix.stage }}-${{ github.run_id }}
+          include-hidden-files: true
+          path: |
+            ${{ runner.temp }}/file-alias-*.json
+            ${{ runner.temp }}/file-alias-pre-push.log
+            .omb-scratch/verify-evidence/file-alias/
+          retention-days: 14
