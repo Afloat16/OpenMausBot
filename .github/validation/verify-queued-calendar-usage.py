@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from pathlib import Path
 
 mode = os.environ["MODE"]
@@ -18,7 +19,11 @@ if mode == "before":
     assert matches[0]["status"] == "failed", matches
     assert all(test["status"] == "passed" for test in results if test["fullName"] != target), results
     failure = "\n".join(matches[0]["failureMessages"])
-    assert all(word in failure for word in ["owner", "routine", "Queued calendar call"]), failure
+    assert all(word in failure for word in ["owner", "routine"]), failure
+    verbose = (Path(os.environ["RUNNER_TEMP"]) / f"queued-calendar-{mode}.log").read_text()
+    diff = re.sub(r"\x1b\[[0-9;]*m", "", verbose)
+    assert all(line in diff for line in ['-     "kind": "owner"', '+     "kind": "routine"',
+                                             '+     "label": "Queued calendar call"']), diff
     assert not any(word in failure.lower() for word in ["timed out", "timeout", "enoent"]), failure
     print("Expected negative control: queued calendar delivery rebooks the active owner's usage.")
     print(failure)
