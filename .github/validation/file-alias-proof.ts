@@ -59,6 +59,7 @@ try {
     const wait = await runControlOmb(['wait', '--bot', botId, '--task', taskId, '--timeout', '60'], { env });
     assert.equal(wait.status, 'settled');
     const messages = await runControlOmb(['messages', '--bot', botId, '--task', taskId, '--limit', '30'], { env });
+    evidence.push({ test, botId, taskId, cwd, saved, read, send, wait, messages });
     const calls = messages.messages.filter((message: any) => /(?:^|__)run_workflow$/.test(message.tool?.name ?? ''));
     assert.equal(calls.length, 1, JSON.stringify(messages));
     assert.equal(calls[0].tool.ok, fixed || !test.absolute, JSON.stringify(calls[0]));
@@ -66,7 +67,7 @@ try {
     assert.equal(readFileSync(join(cwd, 'README'), 'utf8'), 'stale recorded file');
     const archive = existsSync(join(cwd, 'archive.txt')) ? readFileSync(join(cwd, 'archive.txt'), 'utf8') : null;
     assert.equal(archive, fixed ? content : test.absolute ? null : 'stale recorded file');
-    evidence.push({ test, botId, taskId, cwd, saved, read, send, wait, messages, selectedContent: content, archive, oldContent: 'stale recorded file' });
+    evidence.push({ case: index + 1, selectedContent: content, archive, oldContent: 'stale recorded file' });
     console.log(JSON.stringify({ proof: 'official isolated server save/read/run', fixed, case: index + 1, ...test, copiedSelectedFile: archive === content }));
   }
 } finally {
