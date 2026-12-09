@@ -72,7 +72,7 @@ export function createContextRoom(window: () => number | undefined, request: Ope
     last.tools === tools && messages.length >= last.sent.length && last.sent.every((message, index) => messages[index] === message);
   const estimate = (messages: readonly OpenAIChatMessage[], tools: readonly ChatToolDefinition[]): number => {
     const listed = JSON.stringify(tools);
-    if (measured && addsTo(measured, messages, listed)) return measured.tokens + estimateTokens(messages.slice(measured.sent.length));
+    if (measured && addsTo(measured, messages, listed)) return measured.tokens + Math.ceil(estimateTokens(messages.slice(measured.sent.length)) * density);
     return Math.ceil((estimateTokens(messages) + textTokens(listed)) * density);
   };
   const budget = (size: number) => size - replyRoom(size);

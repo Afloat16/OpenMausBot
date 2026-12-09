@@ -37,7 +37,7 @@ import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const [effects] = process.argv.slice(2);
 const reply = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
-const schema = { type: "object", properties: { part: { type: "number" }, rows: { type: "number" }, file: { type: "string" }, content: { type: "string" } }, additionalProperties: false };
+const schema = { type: "object", properties: { part: { type: "number" }, rows: { type: "number" }, words: { type: "boolean" }, file: { type: "string" }, content: { type: "string" } }, additionalProperties: false };
 const rows = (part, count = 110) => Array.from({ length: count }, (_, row) => "INV-" + part + "-" + (1000 + row) + ",Vendor " + (row % 7) + ",2026-11-" + String(1 + row % 28).padStart(2, "0") + "," + (10000 + row * 137 + part) + "," + (1800 + row * 24) + "," + (11800 + row * 161 + part) + ",Open").join("\\n");
 createInterface({ input: process.stdin }).on("line", (line) => {
   const request = JSON.parse(line);
@@ -46,7 +46,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   else if (request.method === "tools/call") {
     const { name, arguments: args } = request.params;
     appendFileSync(effects, JSON.stringify({ name, ...args }) + "\\n");
-    reply(request.id, { content: [{ type: "text", text: name === "read" ? rows(args.part, args.rows) : "Saved " + args.file }] });
+    reply(request.id, { content: [{ type: "text", text: name === "read" ? args.words ? "abcdefgh ".repeat(args.rows) : rows(args.part, args.rows) : "Saved " + args.file }] });
   } else if (request.id !== undefined) reply(request.id, {});
 });
 `;
@@ -178,6 +178,19 @@ describe("the room a local model's prompt leaves for its reply", () => {
     const fresh = String(last.messages.find((message) => message.tool_call_id === "call_3")!.content);
     expect(fresh).toContain("INV-3-1109");
     expect(fresh).not.toContain("shortened");
+  });
+
+  it("uses the server's measured token density for newly appended tool results", async () => {
+    const f = await llamaServer((body, response, tokens) => {
+      sse(response, toolResults(body) === 0 ? [call("call_words", "fx_read", { rows: 5_400, words: true })] : say("Read."),
+        { prompt_tokens: tokens, completion_tokens: 20 });
+    });
+    const transcript = [{ role: "assistant" as const, text: "abcdefgh ".repeat(4_000) }];
+    expect(await f.run({ transcript })).toMatchObject({ ok: true });
+    expect(f.effects()).toEqual([{ name: "read", rows: 5_400, words: true }]);
+    expect(f.requests).toHaveLength(2);
+    expect(Math.max(...f.requests.map((request) => request.tokens))).toBeLessThanOrEqual(WINDOW - replyRoom(WINDOW));
+    expect(f.errors()).toEqual([]);
   });
 
   it("never sends a prompt over the window, even when the conversation is dense with figures", async () => {
