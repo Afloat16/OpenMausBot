@@ -19,6 +19,7 @@ export function parseToml(source: string): Table {
   let i = 0;
   const root = table();
   const tableArrays = new WeakSet<unknown[]>();
+  const definitions = new WeakMap<Table, "header" | "dotted" | "inline">();
   let current = root;
 
   const fail = (message: string): never => {
@@ -173,8 +174,12 @@ export function parseToml(source: string): Table {
       if (existing === undefined) {
         const next = table();
         at[part] = next;
+        definitions.set(next, "dotted");
         at = next;
       } else if (isTable(existing)) {
+        const kind = definitions.get(existing);
+        if (kind === "inline" || kind === "header") fail(`${JSON.stringify(part)} is already defined`);
+        definitions.set(existing, "dotted");
         at = existing;
       } else {
         fail(`${JSON.stringify(part)} is not a table`);
@@ -226,6 +231,7 @@ export function parseToml(source: string): Table {
   function inlineTable(depth: number): Table {
     i += 1;
     const out = table();
+    definitions.set(out, "inline");
     for (;;) {
       blank();
       if (text[i] === "}") {
@@ -278,11 +284,15 @@ export function parseToml(source: string): Table {
       } else if (index < path.length - 1 && Array.isArray(existing) && tableArrays.has(existing)) {
         at = existing[existing.length - 1] as Table;
       } else if (isTable(existing)) {
+        if (definitions.get(existing) === "inline" || (index === path.length - 1 && definitions.has(existing))) {
+          fail(`${JSON.stringify(part)} is already defined`);
+        }
         at = existing;
       } else {
         fail(`${JSON.stringify(part)} is not a table`);
       }
     });
+    definitions.set(at, "header");
     current = at;
   }
 

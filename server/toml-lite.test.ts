@@ -111,6 +111,20 @@ literal = '''
     }
   });
 
+  it("allows an implicit parent once and keeps inline and explicitly defined tables closed", () => {
+    const parsed = parseToml("[a.b]\nx = 1\n[a]\nc.y = 2\nc.z = 3\n[a.c.d]\nk = 4");
+    expect(plain(parsed.a)).toEqual({ b: { x: 1 }, c: { y: 2, z: 3, d: { k: 4 } } });
+    for (const bad of [
+      "[mcp_servers.docs]\nurl = 'one'\n[mcp_servers.docs]\ncommand = 'two'",
+      "a.b = 1\n[a]",
+      "a = {x = 1}\na.y = 2",
+      "a = {x = 1}\n[a.env]",
+      "[a.b]\n[a]\nb.x = 1",
+    ]) {
+      expect(() => parseToml(bad), bad).toThrow(TomlError);
+    }
+  });
+
   it("refuses what it cannot read rather than guessing", () => {
     for (const bad of [
       'a = "unterminated',
