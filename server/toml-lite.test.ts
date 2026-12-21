@@ -103,6 +103,14 @@ literal = '''
     expect(({} as Record<string, unknown>).command).toBeUndefined();
   });
 
+  it("opens subtables on the latest array element only for header-defined arrays", () => {
+    const parsed = parseToml("[[servers]]\n[servers.env]\nA = 1\n[[servers]]\n[servers.env]\nA = 2");
+    expect(plain(parsed.servers)).toEqual([{ env: { A: 1 } }, { env: { A: 2 } }]);
+    for (const bad of ["a = []\n[[a]]", "a = [{x = 1}]\n[a.env]", "[[a]]\n[a]"]) {
+      expect(() => parseToml(bad), bad).toThrow(TomlError);
+    }
+  });
+
   it("refuses what it cannot read rather than guessing", () => {
     for (const bad of [
       'a = "unterminated',

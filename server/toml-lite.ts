@@ -18,6 +18,7 @@ export function parseToml(source: string): Table {
   const text = source.charCodeAt(0) === 0xfeff ? source.slice(1) : source;
   let i = 0;
   const root = table();
+  const tableArrays = new WeakSet<unknown[]>();
   let current = root;
 
   const fail = (message: string): never => {
@@ -262,17 +263,19 @@ export function parseToml(source: string): Table {
     path.forEach((part, index) => {
       const existing = at[part];
       if (many && index === path.length - 1) {
-        const list = existing === undefined ? [] : existing;
-        if (!Array.isArray(list)) fail(`${JSON.stringify(part)} is not an array of tables`);
+        const list: unknown[] = existing === undefined ? [] :
+          Array.isArray(existing) && tableArrays.has(existing) ? existing :
+          fail(`${JSON.stringify(part)} is not an array of tables`);
         const next = table();
-        (list as unknown[]).push(next);
+        tableArrays.add(list);
+        list.push(next);
         at[part] = list;
         at = next;
       } else if (existing === undefined) {
         const next = table();
         at[part] = next;
         at = next;
-      } else if (Array.isArray(existing) && isTable(existing[existing.length - 1])) {
+      } else if (index < path.length - 1 && Array.isArray(existing) && tableArrays.has(existing)) {
         at = existing[existing.length - 1] as Table;
       } else if (isTable(existing)) {
         at = existing;
