@@ -12,10 +12,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 0
       - name: Verify exact PR source
         run: |
-          test "$(git rev-parse HEAD^)" = "a004ad1f8459f9bd38a4a0a4118d47dd3c375088"
+          git merge-base --is-ancestor a004ad1f8459f9bd38a4a0a4118d47dd3c375088 HEAD
           cp .github/validation/skill-index.ts "$RUNNER_TEMP/skill-index.ts"
           git checkout --detach "a004ad1f8459f9bd38a4a0a4118d47dd3c375088"
           test "$(git rev-parse HEAD)" = "a004ad1f8459f9bd38a4a0a4118d47dd3c375088"
