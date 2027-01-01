@@ -1,0 +1,34 @@
+name: PR 7429 isolated script lookup
+on:
+  push:
+    branches: [validation/skill-index-7429-a004ad1f]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify exact PR source
+        run: |
+          test "$(git rev-parse HEAD^)" = "a004ad1f8459f9bd38a4a0a4118d47dd3c375088"
+          cp .github/validation/skill-index.ts "$RUNNER_TEMP/skill-index.ts"
+          git checkout --detach "a004ad1f8459f9bd38a4a0a4118d47dd3c375088"
+          test "$(git rev-parse HEAD)" = "a004ad1f8459f9bd38a4a0a4118d47dd3c375088"
+      - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Run isolated server controls
+        run: |
+          cp "$RUNNER_TEMP/skill-index.ts" ./skill-index.ts
+          node --experimental-strip-types ./skill-index.ts
+      - name: Route assertions
+        if: success() || failure()
+        run: pnpm exec vitest run server/skill-burger/runs.test.ts
